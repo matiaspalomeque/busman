@@ -19,6 +19,7 @@ type singleMessageActionParams struct {
 	subscriptionSource
 	Action         string            `json:"action"` // "delete" | "move" | "replay"
 	SequenceNumber int64             `json:"sequenceNumber"`
+	ScanBudget     int               `json:"scanBudget"`
 	MessageID      string            `json:"messageId"`
 	SessionID      *string           `json:"sessionId"`
 	State          string            `json:"state"`
@@ -548,6 +549,9 @@ func validateSingleMessageTarget(p singleMessageActionParams, msg *azservicebus.
 	if msg.SequenceNumber == nil || *msg.SequenceNumber != p.SequenceNumber {
 		return fmt.Errorf("received unexpected message while %s sequence number %d", phase, p.SequenceNumber)
 	}
+	if strings.EqualFold(p.State, "deferred") && msg.State != azservicebus.MessageStateDeferred && phase == "peeking" {
+		return fmt.Errorf("message %d is no longer deferred; refresh before retrying", p.SequenceNumber)
+	}
 	if p.MessageID != "" && msg.MessageID != p.MessageID {
 		return fmt.Errorf("sequence number %d now belongs to messageId %q, expected %q; refresh the peeked messages before retrying", p.SequenceNumber, msg.MessageID, p.MessageID)
 	}
@@ -674,16 +678,33 @@ func singleMessageNotReceivableError(p singleMessageActionParams, entityLabel st
 	return fmt.Errorf("message with sequence number %d exists in %s but is not currently receivable after scanning %d messages (%s). It may be locked by another receiver, deferred, scheduled, or behind the scan budget; refresh and retry after the lock expires", p.SequenceNumber, entityLabel, scanned, strings.Join(details, ", "))
 }
 
+// Hold at most one supported receive batch of non-target locks during lookup.
+func singleMessageScanBudget(env map[string]string) int {
+	return max(50, boundedIntFromEnv(env, "SINGLE_MSG_SCAN_BUDGET", maxReceiveBatchSize, maxReceiveBatchSize))
+}
+
+func (p singleMessageActionParams) canScanAfterPeekFailure() bool {
+	// An active receive cannot locate deferred or scheduled messages. Avoid
+	// locking unrelated messages if a fresh peek couldn't verify their state.
+	return !strings.EqualFold(p.State, "deferred") && !strings.EqualFold(p.State, "scheduled")
+}
+
 func handleSingleMessageAction(requestCtx context.Context, raw json.RawMessage) (any, error) {
 	var p singleMessageActionParams
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	if p.ScanBudget != singleMessageScanBudget(p.Env) {
+		return nil, fmt.Errorf("the lookup limit changed; preview this action again")
+	}
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
+	return runSingleMessageAction(requestCtx, p, cs)
+}
 
+func runSingleMessageAction(requestCtx context.Context, p singleMessageActionParams, cs busConnection) (any, error) {
 	switch p.Action {
 	case "delete", "move", "replay":
 	default:
@@ -716,20 +737,14 @@ func handleSingleMessageAction(requestCtx context.Context, raw json.RawMessage) 
 
 	// A scan holds non-target locks until cleanup. A second scan of the same
 	// source must wait until those locks and receivers have been released.
-	releaseSource, err := singleMessageSources.acquire(requestCtx, singleMessageSourceKey(cs, p))
+	releaseSource, err := singleMessageSources.acquire(requestCtx, singleMessageSourceKey(cs.connectionString, p))
 	if err != nil {
 		return nil, fmt.Errorf("waiting for another message operation on this source: %w", err)
 	}
 	defer releaseSource()
 
 	startedAt := time.Now()
-	// The Go SDK renews message locks individually. Keep the held-lock set within
-	// one supported receive ceiling so arbitrary configuration cannot lock an
-	// unbounded portion of the entity while resolving one target.
-	scanBudget := boundedIntFromEnv(p.Env, "SINGLE_MSG_SCAN_BUDGET", maxReceiveBatchSize, maxReceiveBatchSize)
-	if scanBudget < 50 {
-		scanBudget = 50
-	}
+	scanBudget := singleMessageScanBudget(p.Env)
 	batchSize := boundedIntFromEnv(p.Env, "RECEIVE_MESSAGES_COUNT", 50, maxReceiveBatchSize)
 	if batchSize > scanBudget {
 		batchSize = scanBudget
@@ -743,7 +758,7 @@ func handleSingleMessageAction(requestCtx context.Context, raw json.RawMessage) 
 		completeConcurrency = 32
 	}
 
-	client, err := azservicebus.NewClientFromConnectionString(cs, nil)
+	client, err := cs.newClient()
 	if err != nil {
 		return nil, fmt.Errorf("service bus client error: %w", err)
 	}
@@ -804,6 +819,9 @@ func handleSingleMessageAction(requestCtx context.Context, raw json.RawMessage) 
 	peekCancel()
 	var peekedTarget *azservicebus.ReceivedMessage
 	if peekErr != nil {
+		if !p.canScanAfterPeekFailure() {
+			return nil, fmt.Errorf("could not confirm %s message %d by peek; refresh before retrying: %w", p.State, p.SequenceNumber, peekErr)
+		}
 		emitOutput(p.RunID,
 			fmt.Sprintf("⚠ Could not peek sequence number %d before receiving: %v", p.SequenceNumber, peekErr),
 			true, elapsedSince(startedAt))

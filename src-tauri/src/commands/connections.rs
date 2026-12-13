@@ -274,6 +274,8 @@ mod tests {
                 id: "conn-1".to_string(),
                 name: "Production".to_string(),
                 connection_string: "Endpoint=sb://example.servicebus.windows.net/;SharedAccessKeyName=Root;SharedAccessKey=secret".to_string(),
+                auth_mode: crate::models::AuthMode::Sas,
+                read_only: true,
                 env: std::collections::HashMap::from([(
                     "API_TOKEN".to_string(),
                     "secret-token".to_string(),
@@ -291,5 +293,6 @@ mod tests {
             "Endpoint=sb://example.servicebus.windows.net/;"
         );
         assert!(public.connections[0].env.is_empty());
+        assert!(public.connections[0].read_only);
     }
 }

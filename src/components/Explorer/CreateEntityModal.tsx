@@ -5,6 +5,7 @@ import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { extractNamespace } from "../../utils/connection";
+import { WriteConfirmation } from "./WriteConfirmation";
 
 type EntityType = "queue" | "topic" | "subscription";
 
@@ -30,9 +31,11 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
   const [deadLetteringOnExpiration, setDeadLetteringOnExpiration] = useState(false);
 
   const [creating, setCreating] = useState(false);
+  const [approved, setApproved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const namespace = conn ? extractNamespace(conn.connectionString) : "";
+  const target = entityType === "subscription" ? `${topicName}/${name.trim()}` : name.trim();
   const topicNames = entities ? Object.keys(entities.topics).sort() : [];
 
   const close = () => setIsCreateEntityModalOpen(false);
@@ -49,13 +52,12 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
   const typeLabel = (type: EntityType) => t(`explorer.entityManagement.${type}`);
 
   const handleCreate = async () => {
+    if (!conn || conn.readOnly || !approved || creating) return;
     const validationError = validate();
     if (validationError) {
       setError(validationError);
       return;
     }
-    if (!conn) return;
-
     setCreating(true);
     setError(null);
 
@@ -65,7 +67,7 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
       id: logId,
       time: new Date().toISOString(),
       namespace,
-      entity: entityType === "subscription" ? `${topicName}/${name.trim()}` : name.trim(),
+      entity: target,
       entityType: entityType === "queue" ? "Queue" : entityType === "topic" ? "Topic" : "Subscription",
       operation: "Create",
       status: "running",
@@ -115,12 +117,12 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      className="bm-overlay"
       onClick={(e) => e.target === e.currentTarget && close()}
     >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="create-entity-title" className="flex min-h-[24rem] max-h-[90vh] w-full max-w-md flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xl mx-4 dark:border-zinc-700 dark:bg-zinc-900">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="create-entity-title" className="bm-dialog min-h-[24rem] max-w-md">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-head">
           <h2 id="create-entity-title" className="text-sm font-semibold text-zinc-800 dark:text-zinc-100">
             {t("explorer.entityManagement.createEntity")}
           </h2>
@@ -287,6 +289,8 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
             </div>
           )}
 
+          <WriteConfirmation key={entityType} connection={conn} target={validate() ? "" : target} onChange={setApproved} />
+
           {/* Reserved feedback slot keeps the footer fixed when validation finishes. */}
           <div className="h-12 overflow-y-auto" aria-live="assertive">
             {error && (
@@ -298,7 +302,7 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 px-4 py-3 border-t border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-foot">
           <button
             onClick={close}
             className="px-3 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-600 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
@@ -307,7 +311,7 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
           </button>
           <button
             onClick={handleCreate}
-            disabled={creating}
+            disabled={creating || !approved || !conn || conn.readOnly}
             className="px-4 py-1.5 text-xs rounded bg-azure-primary text-white hover:bg-azure-primary/90 disabled:opacity-50"
           >
             {creating ? t("explorer.entityManagement.creating") : t("explorer.entityManagement.create")}

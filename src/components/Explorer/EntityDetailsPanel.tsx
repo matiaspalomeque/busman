@@ -10,7 +10,7 @@ import { extractNamespace } from "../../utils/connection";
 function SectionHeader({ label }: { label: string }) {
   return (
     <div className="px-4 py-2 bg-zinc-50 dark:bg-zinc-800/60 border-b border-zinc-200 dark:border-zinc-700">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-300">
         {label}
       </span>
     </div>
@@ -20,8 +20,8 @@ function SectionHeader({ label }: { label: string }) {
 function PropRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="grid grid-cols-[minmax(7rem,45%)_minmax(0,1fr)] items-baseline gap-4 px-4 py-1.5 border-b border-zinc-100 dark:border-zinc-800">
-      <span className="text-[11px] text-zinc-500 dark:text-zinc-400">{label}</span>
-      <span className="min-w-0 text-[11px] text-zinc-800 dark:text-zinc-200 text-right break-words selectable">{value}</span>
+      <span className="text-xs text-zinc-600 dark:text-zinc-400">{label}</span>
+      <span className="min-w-0 text-xs tabular-nums text-zinc-800 dark:text-zinc-200 text-right break-words selectable">{value}</span>
     </div>
   );
 }

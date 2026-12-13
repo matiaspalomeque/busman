@@ -28,14 +28,14 @@ The screenshots use synthetic data from a fictional bookshop.
 
 See [development setup](docs/development.md), [operation results and recovery](docs/operations.md), [troubleshooting](docs/troubleshooting.md), and [release validation](docs/release-validation.md).
 
-The explorer now provides Body, Properties, and Failure views, explicit bulk-operation scope, bounded loaded results, and a local metadata-only operation journal.
+For incident response, start with [selective DLQ recovery](docs/recovery.md) or [saved searches, correlation tracing and environment comparison](docs/investigations.md). See [connection profiles](docs/authentication.md) for Microsoft Entra ID, SAS and read-only access.
 
 ## Getting Started
 
 1. Download the installer for your platform from the [Releases page](https://github.com/matiaspalomeque/busman/releases).
 2. Install and open Busman (see [Running on macOS](#running-on-macos) if the app is blocked).
 3. Click the **settings icon** (top-right) to open **Manage Connections**.
-4. Add a connection by pasting your Azure Service Bus connection string and giving it a name.
+4. Name the profile. Choose a SAS connection string or Microsoft Entra ID with Azure CLI and a public namespace.
 5. Use **Test Connection** to verify the connection string is valid before saving.
 6. Set the connection as active — the sidebar will populate with your queues and topics.
 
@@ -78,7 +78,7 @@ Then open the app normally.
 
 Save multiple named connections and switch between them at any time. Connections are stored locally on your machine and sorted alphabetically for quick access. You can set one as the active connection, which is used for all operations.
 
-Use **Test Connection** to validate your connection string before saving — Busman will confirm it can reach the namespace or show the specific error.
+Use **Test Connection** to check that the profile can list entities. Enable **Read-only** to keep browse and inspection available while blocking mutations in Busman. A **Production** tag displays a persistent warning and requires typing the target for changes.
 
 The connections panel groups profiles by environment. The search bar filters profiles by name across groups.
 
@@ -148,11 +148,11 @@ Save frequently-used message payloads as named templates directly from the Send 
 
 ### Move Messages
 
-Open **More → Move** to transfer all messages from one queue to another. Choose the mode (Normal, DLQ, or Both). Useful for routing messages between environments or queues. This operation is **irreversible** — messages are consumed from the source and re-published to the destination.
+Open **More → Move** to transfer all messages from one queue to another. Choose the mode (Normal, DLQ, or Both). Both queues belong to the active namespace. Normal and Both reject the source queue as a destination, including names that differ only in case. This operation is **irreversible** — messages are consumed from the source and re-published to the destination.
 
 ### Replay Dead Letters
 
-Open **More → Replay** to move all DLQ messages from a queue back into the same queue's main channel. This re-processes failed messages without any manual copying.
+Open **More → Replay** to move all DLQ messages from a queue back into the same queue's main channel. To limit the action to specific loaded messages, choose **Recover DLQ messages**, preview the selection and run a trial before deciding whether to send the rest.
 
 ### Receive (Drain)
 
@@ -160,7 +160,9 @@ Open **More → Drain / delete messages** to discard messages from the selected 
 
 ### Resend a Message
 
-To edit and send a copy, right-click a message and choose **Resend (send a copy)**. The detail panel’s **Resend this message** action immediately replays the selected message and removes the original after broker acceptance.
+For active messages, **Send a copy** opens the editor without consuming the original. For a replacement, **Resend and remove original** previews the route and lookup limit. Confirm only after reviewing the impact on other deliveries. A subscription replay publishes to the parent topic. For a DLQ message, **Resend this message** opens the same preview.
+
+The editor and JSON exports preserve binary bodies using Base64. An uncertain send displays the MessageId for reconciliation in Event Log. Review the destination before retrying.
 
 ### Message Insights
 
@@ -168,7 +170,7 @@ After browsing, click **Insights** in the toolbar to open the Message Insights p
 
 - **Summary stats** — total count, DLQ vs normal split, unique correlation IDs
 - **Actionable findings** — duplicate message IDs, empty bodies, expired messages, missing correlation IDs
-- **Error distribution** — bar chart of DLQ error reasons
+- **Error distribution** — select a reason to open the exact matching DLQ messages in the grid
 - **Time distribution** — hour-of-day heatmap showing when messages were enqueued
 - **JSON schema** — inferred schema across all message bodies
 

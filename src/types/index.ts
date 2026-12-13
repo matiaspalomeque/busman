@@ -3,6 +3,8 @@ export interface Connection {
   id: string;
   name: string;
   connectionString: string;
+  authMode?: "sas" | "azureCli";
+  readOnly?: boolean;
   env: Record<string, string>;
   environment?: string;
   environmentColor?: string;
@@ -38,6 +40,7 @@ export interface PeekedMessage {
   lockedUntilUtc?: string | null;
   sourceSubQueue?: "active" | "deadLetter" | "transferDeadLetter" | null;
   body: unknown;
+  bodyEncoding?: "utf8" | "base64";
   /** The worker supplied the original JSON text in body. */
   bodyIsJson?: boolean;
   subject: string | null;
@@ -84,6 +87,7 @@ export type NavPage =
 
 export interface SendMessageDraft {
   body: string;
+  bodyEncoding?: "utf8" | "base64";
   contentType?: string;
   subject?: string;
   correlationId?: string;
@@ -137,16 +141,25 @@ export type ExplorerSelection =
       subscriptionName: string;
     };
 
+export type RecoveryScope = {
+  cohortSize: number;
+  maxMessages: number;
+  messagesPerSecond: number;
+  scanBudget: number;
+  phase: "trial" | "remainder";
+};
+
 export interface EventLogEntry {
   id: string;
   time: string;
   namespace: string;
   entity: string;
   entityType: "Queue" | "Subscription" | "Topic";
-  operation: "Browse" | "Send" | "Receive" | "Replay" | "Republish" | "Move" | "Create" | "Delete" | "DeleteMessage" | "ReplayMessage" | "MoveMessage";
+  operation: "Browse" | "Send" | "Receive" | "Replay" | "Republish" | "Move" | "Create" | "Delete" | "DeleteMessage" | "ReplayMessage" | "MoveMessage" | "Recovery";
   status: "running" | "success" | "error" | "stopped" | "unknown";
-  scope?: { connectionId: string; mode: string; destination: string; replaySource?: string };
+  scope?: { connectionId: string; mode: string; destination: string; replaySource?: string; messageId?: string; recovery?: RecoveryScope };
   replayReturn?: { observedAt: string; sequenceNumber: string };
+  replayReturns?: { observedAt: string; sequenceNumber: string }[];
   outcome?: OperationOutcome;
   checkpoint?: { at: string; counts: OperationCounts };
   reconciledAt?: string;

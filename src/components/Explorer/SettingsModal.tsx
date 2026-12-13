@@ -179,7 +179,7 @@ export function SettingsModal() {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[7.5vh] backdrop-blur-sm"
+      className="bm-overlay"
       onClick={(e) => {
         if (e.target === overlayRef.current) close();
       }}
@@ -190,19 +190,19 @@ export function SettingsModal() {
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         tabIndex={-1}
-        className="flex max-h-[85vh] w-full max-w-3xl flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900"
+        className="bm-dialog h-[min(40rem,92vh)] max-w-[52rem]"
       >
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-700 shrink-0">
-          <h2 id="settings-modal-title" className="text-sm font-semibold text-azure-dark dark:text-azure-light flex items-center gap-2">
-            <Icon name="settings" size={14} className="text-azure-primary" />
+        <div className="bm-dialog-head">
+          <h2 id="settings-modal-title" className="flex items-center gap-2.5">
+            <Icon name="settings" size={18} className="text-azure-700 dark:text-azure-400" />
             {t("explorer.settingsModal.title")}
           </h2>
           <button
             type="button"
             onClick={close}
             aria-label={t("connections.close")}
-            className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="bm-icon-button"
           >
             <Icon name="close" size={15} />
           </button>
@@ -215,7 +215,7 @@ export function SettingsModal() {
             role="tablist"
             aria-orientation="vertical"
             aria-label={t("explorer.settingsModal.title")}
-            className="w-44 border-r border-zinc-200 dark:border-zinc-700 py-2 shrink-0"
+            className="w-44 shrink-0 space-y-1 border-r border-zinc-200 bg-zinc-50 p-2 dark:border-zinc-700 dark:bg-zinc-900"
           >
             {TABS.map((tab, index) => (
               <button
@@ -229,9 +229,9 @@ export function SettingsModal() {
                 onClick={() => setSettingsTab(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, index)}
                 className={[
-                  "w-full flex items-center gap-2 px-4 py-2 text-xs text-left transition-colors",
+                  "flex w-full items-center gap-2.5 rounded-md px-3 py-2.5 text-left text-xs transition-colors",
                   settingsTab === tab.id
-                    ? "bg-azure-primary/10 text-azure-primary font-medium"
+                    ? "bg-azure-100/80 font-medium text-azure-800 dark:bg-azure-900/50 dark:text-azure-200"
                     : "text-zinc-600 dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-800",
                 ].join(" ")}
               >
@@ -256,7 +256,7 @@ export function SettingsModal() {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-between px-5 py-3 border-t border-zinc-200 dark:border-zinc-700 shrink-0">
+        <div className="bm-dialog-foot justify-between">
           <button
             onClick={() => setIsAboutModalOpen(true)}
             className="flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400 hover:text-azure-primary transition-colors"
@@ -266,7 +266,7 @@ export function SettingsModal() {
           </button>
           <button
             onClick={close}
-            className="text-xs px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            className="bm-button"
           >
             {t("explorer.settingsModal.done")}
           </button>

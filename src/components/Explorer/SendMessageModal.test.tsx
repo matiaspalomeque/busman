@@ -3,9 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import "../../i18n";
 import { useAppStore } from "../../store/appStore";
 import type { Connection, PeekedMessage, QueueProperties } from "../../types";
+import sendContract from "../../../contracts/send-message.json";
+import { PeekedMessageSchema } from "../../schemas/ipc";
+import { serializeMessage } from "../../utils/messageBody";
 import { openResend } from "./messageActions";
 import { SendMessageModal } from "./SendMessageModal";
 
+vi.mock("@tauri-apps/api/event", () => ({ listen: async () => () => {} }));
 const mocks = vi.hoisted(() => ({
   invoke: vi.fn(),
 }));
@@ -87,7 +91,12 @@ describe("SendMessageModal", () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState());
     localStorage.clear();
-    mocks.invoke.mockReset().mockResolvedValue(undefined);
+    mocks.invoke.mockReset().mockImplementation(async (_cmd, { args }) => ({
+      exitCode: 0, elapsedMs: 2, result: {
+        version: 1, runId: args.runId, startedAt: "start", finishedAt: "end", status: "success",
+        counts: { sent: 1, settled: 0, sendUnconfirmed: 0, settlementUnconfirmed: 0, sources: {} },
+      },
+    }));
     vi.spyOn(crypto, "randomUUID").mockReturnValue(
       "00000000-0000-0000-0000-000000000001" as `${string}-${string}-${string}-${string}-${string}`,
     );
@@ -130,6 +139,8 @@ describe("SendMessageModal", () => {
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith("send_message", {
         args: {
+          deadlineUnixMs: expect.any(Number),
+          runId: expect.any(String),
           entityName: "q1",
           entityKind: "queue",
           connectionId: CONN.id,
@@ -151,6 +162,8 @@ describe("SendMessageModal", () => {
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith("send_message", {
         args: {
+          deadlineUnixMs: expect.any(Number),
+          runId: expect.any(String),
           entityName: "q1",
           entityKind: "queue",
           connectionId: CONN.id,
@@ -195,6 +208,7 @@ describe("SendMessageModal", () => {
     store.setExplorerSubscription("events", "processor");
     localStorage.setItem("busman_message_templates", JSON.stringify([{
       id: "template", name: "Retry order", entityName: "old-queue", body: "retry", subject: "Order",
+      applicationProperties: { BusmanReplayRunId: "previous", custom: 7 },
     }]));
     render(<SendMessageModal />);
 
@@ -206,14 +220,65 @@ describe("SendMessageModal", () => {
     await waitFor(() => {
       expect(mocks.invoke).toHaveBeenCalledWith("send_message", {
         args: {
+          deadlineUnixMs: expect.any(Number),
+          runId: expect.any(String),
           entityName: "edited-topic",
           entityKind: "topic",
           connectionId: CONN.id,
-          message: expect.objectContaining({ body: "retry", subject: "Order", sessionId: undefined }),
+          message: expect.objectContaining({ body: "retry", subject: "Order", sessionId: undefined, applicationProperties: { custom: 7 } }),
         },
       });
     });
     expect(mocks.invoke).toHaveBeenCalledTimes(1);
+  });
+
+  it("exports and sends identical binary bytes without the reserved marker", async () => {
+    const input = {
+      ...SESSION_MESSAGE, ...sendContract.message, bodyIsJson: false,
+      applicationProperties: { BusmanReplayRunId: "other", order: 12 },
+    };
+    const binary = PeekedMessageSchema.parse(input);
+    const exported = JSON.parse(serializeMessage(binary));
+    expect(exported.bodyEncoding).toBe("base64");
+    expect(Array.from(atob(exported.body), c => c.charCodeAt(0))).toEqual([255, 128, 6]);
+    expect(PeekedMessageSchema.safeParse({ ...input, body: "/x==" }).success).toBe(false);
+    expect(PeekedMessageSchema.safeParse({ ...input, bodyIsJson: true }).success).toBe(false);
+    openResend(binary, configureStore());
+    render(<SendMessageModal />);
+    expect(screen.queryByRole("button", { name: "Format JSON" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(mocks.invoke).toHaveBeenCalledTimes(1));
+    const { message } = mocks.invoke.mock.calls[0][1].args;
+    expect(message).toMatchObject({ body: "/4AG", bodyEncoding: "base64", contentType: "application/octet-stream" });
+    expect(message.applicationProperties).toEqual({ order: 12 });
+    expect(message.messageId).not.toBe(binary.messageId);
+  });
+
+  it("blocks a retry after losing the send acknowledgment and journals the identifier", async () => {
+    mocks.invoke.mockRejectedValueOnce(new Error("worker timed out"));
+    configureStore();
+    render(<SendMessageModal />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("Delivery unconfirmed");
+    const { args } = mocks.invoke.mock.calls[0][1];
+    const entry = useAppStore.getState().eventLog[0];
+    expect(entry).toMatchObject({ id: args.runId, status: "unknown", scope: { messageId: args.message.messageId, destination: "q1" } });
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(screen.getByRole("alert").textContent).toContain("unknown outcome"));
+    expect(mocks.invoke).toHaveBeenCalledTimes(1);
+    expect(useAppStore.getState().eventLog).toHaveLength(1);
+  });
+
+  it("leaves a pre-dispatch rejection retryable", async () => {
+    mocks.invoke.mockResolvedValueOnce({ exitCode: -1, elapsedMs: 0, errorMessage: "queue requires a session" });
+    configureStore();
+    render(<SendMessageModal />);
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("queue requires a session");
+    expect(useAppStore.getState().eventLog[0].status).toBe("error");
+    fireEvent.click(screen.getByRole("button", { name: "Send" }));
+    await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
+    expect(mocks.invoke).toHaveBeenCalledTimes(2);
   });
 
   it("preserves JSON number tokens when formatting and sending a browsed copy", async () => {

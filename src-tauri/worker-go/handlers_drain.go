@@ -26,7 +26,7 @@ func handleEmptyMessages(requestCtx context.Context, raw json.RawMessage) (any, 
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -70,7 +70,7 @@ func handleEmptyMessages(requestCtx context.Context, raw json.RawMessage) (any, 
 		return nil, fmt.Errorf("cannot safely empty %s because its session configuration could not be read: %w", p.label(p.QueueName), err)
 	}
 
-	client, err := azservicebus.NewClientFromConnectionString(cs, nil)
+	client, err := cs.newClient()
 	if err != nil {
 		return nil, fmt.Errorf("service bus client error: %w", err)
 	}

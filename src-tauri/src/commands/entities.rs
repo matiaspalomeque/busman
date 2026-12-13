@@ -1,5 +1,6 @@
 use super::worker::{call_worker, redact_secrets};
 use crate::error::BusmanError;
+use crate::models::AuthMode;
 use crate::store;
 use serde_json::json;
 use std::{collections::HashMap, time::Duration};
@@ -21,13 +22,12 @@ pub struct TestConnectionResult {
     pub topic_count: usize,
 }
 
-/// Validate a connection string by listing entities with a short timeout.
-/// This is the ONLY command that still accepts a raw connection string,
-/// because it's used to test unsaved connections before persisting.
+/// Test an unsaved SAS connection or Azure CLI namespace by listing entities.
 #[tauri::command]
 pub async fn test_connection(
     app: AppHandle,
     connection_string: String,
+    auth_mode: Option<AuthMode>,
 ) -> Result<TestConnectionResult, String> {
     let trimmed = connection_string.trim();
     if !trimmed.to_lowercase().starts_with("endpoint=sb://") {
@@ -36,11 +36,7 @@ pub async fn test_connection(
         )
         .into());
     }
-    let mut env = HashMap::new();
-    env.insert(
-        "SERVICE_BUS_CONNECTION_STRING".to_string(),
-        trimmed.to_string(),
-    );
+    let env = store::worker_env(auth_mode.unwrap_or_default(), trimmed, HashMap::new())?;
     let value = call_worker(
         &app,
         "listEntities",
@@ -257,7 +253,7 @@ pub async fn create_subscription_rule(
     app: AppHandle,
     args: ManageSubscriptionRuleArgs,
 ) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "createSubscriptionRule",
@@ -279,7 +275,7 @@ pub async fn update_subscription_rule(
     app: AppHandle,
     args: ManageSubscriptionRuleArgs,
 ) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "updateSubscriptionRule",
@@ -301,7 +297,7 @@ pub async fn delete_subscription_rule(
     app: AppHandle,
     args: DeleteSubscriptionRuleArgs,
 ) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "deleteSubscriptionRule",
@@ -338,6 +334,29 @@ pub async fn get_queue_properties(
         &app,
         "getQueueProperties",
         json!({ "env": env, "queueName": args.queue_name }),
+        Some(Duration::from_secs(30)),
+    )
+    .await
+    .map_err(|e| redact_secrets(&e))
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GetTopicPropertiesArgs {
+    pub connection_id: String,
+    pub topic_name: String,
+}
+
+#[tauri::command]
+pub async fn get_topic_properties(
+    app: AppHandle,
+    args: GetTopicPropertiesArgs,
+) -> Result<serde_json::Value, String> {
+    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    call_worker(
+        &app,
+        "getTopicProperties",
+        json!({ "env": env, "topicName": args.topic_name }),
         Some(Duration::from_secs(30)),
     )
     .await
@@ -387,7 +406,7 @@ pub struct CreateQueueArgs {
 
 #[tauri::command]
 pub async fn create_queue(app: AppHandle, args: CreateQueueArgs) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "createQueue",
@@ -410,7 +429,7 @@ pub struct CreateTopicArgs {
 
 #[tauri::command]
 pub async fn create_topic(app: AppHandle, args: CreateTopicArgs) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "createTopic",
@@ -439,7 +458,7 @@ pub async fn create_subscription(
     app: AppHandle,
     args: CreateSubscriptionArgs,
 ) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "createSubscription",
@@ -465,7 +484,7 @@ pub struct DeleteQueueArgs {
 
 #[tauri::command]
 pub async fn delete_queue(app: AppHandle, args: DeleteQueueArgs) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "deleteQueue",
@@ -486,7 +505,7 @@ pub struct DeleteTopicArgs {
 
 #[tauri::command]
 pub async fn delete_topic(app: AppHandle, args: DeleteTopicArgs) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "deleteTopic",
@@ -513,7 +532,7 @@ pub async fn delete_subscription(
     app: AppHandle,
     args: DeleteSubscriptionArgs,
 ) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     call_worker(
         &app,
         "deleteSubscription",

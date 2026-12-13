@@ -174,12 +174,12 @@ func handleSessionState(raw json.RawMessage) (any, error) {
 			return nil, err
 		}
 	}
-	connectionString, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
 	maxWaitMs := parseIntOrDefault(p.Env["MAX_WAIT_TIME_IN_MS"], 60000)
-	client, err := azservicebus.NewClientFromConnectionString(connectionString, nil)
+	client, err := cs.newClient()
 	if err != nil {
 		return nil, fmt.Errorf("service bus client error: %w", err)
 	}

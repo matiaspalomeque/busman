@@ -7,9 +7,11 @@ import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { getDisplayEntity } from "./toolbarActions";
 import { extractNamespace } from "../../utils/connection";
-import { exitCodeToStatus } from "../../utils/exitCode";
+import { executeOperation, executeSingleMessage } from "../../utils/executeOperation";
+import { SingleActionDetails, useScanBudget } from "./SingleActionDetails";
+import { WriteConfirmation } from "./WriteConfirmation";
 import type { QueueMode } from "../../types";
-import { addSingleMessageActionMetadata, isDeadLetterMessage, messageOperationKey } from "../../utils/messageOperation";
+import { isDeadLetterMessage, messageOperationKey } from "../../utils/messageOperation";
 import { isCanonicalSequenceNumber } from "../../utils/sequenceNumber";
 
 const MODES: QueueMode[] = ["normal", "dlq", "both"];
@@ -38,17 +40,11 @@ export function MoveMessagesModal() {
     setIsMoveModalOpen,
     setSingleMessageMoveTarget,
     pendingMessageOperations,
-    addEventLogEntry,
-    updateEventLogEntry,
-    startMessageOperation,
   } = useAppStore(useShallow((state) => ({
     isRunning: state.isRunning,
     setIsMoveModalOpen: state.setIsMoveModalOpen,
     setSingleMessageMoveTarget: state.setSingleMessageMoveTarget,
     pendingMessageOperations: state.pendingMessageOperations,
-    addEventLogEntry: state.addEventLogEntry,
-    updateEventLogEntry: state.updateEventLogEntry,
-    startMessageOperation: state.startMessageOperation,
   })));
 
   const { runOperation } = useScript();
@@ -94,11 +90,14 @@ export function MoveMessagesModal() {
   const sameQueueError =
     !isSubscriptionSource &&
     !isSingleMessage &&
-    sourceQueue.trim() === destQueue.trim() &&
+    sourceQueue.trim().toLowerCase() === destQueue.trim().toLowerCase() &&
     (mode === "normal" || mode === "both");
 
+  const [approved, setApproved] = useState(false);
+  const limit = useScanBudget(isSingleMessage ? conn?.id : undefined);
   const canSubmit =
-    !!conn &&
+    !!conn && !conn.readOnly && approved &&
+    (!isSingleMessage || (!!limit && isCanonicalSequenceNumber(singleMessageMoveTarget.sequenceNumber))) &&
     generation === context.generation &&
     (isSingleMessage || sourceQueue.trim() !== "") &&
     (!isSingleMessage || isSingleMessageDlq) &&
@@ -110,102 +109,19 @@ export function MoveMessagesModal() {
   const handleMove = () => {
     if (!conn || !canSubmit) return;
 
-    const runId = crypto.randomUUID();
-    const namespace = extractNamespace(conn.connectionString);
-
-    const singleMessageSequenceNumber =
-      isSingleMessage && singleMessageMoveTarget && isCanonicalSequenceNumber(singleMessageMoveTarget.sequenceNumber)
-        ? singleMessageMoveTarget.sequenceNumber
-        : null;
-    if (isSingleMessage && singleMessageSequenceNumber === null) {
-      return;
-    }
-    if (isSingleMessage && !isSingleMessageDlq) return;
-
-    // Close immediately so the toolbar (and its stop button) becomes accessible.
+    const dest = destQueue.trim();
     close();
-
-    if (isSingleMessage && singleMessageMoveTarget && singleMessageKey) {
-      const msg = singleMessageMoveTarget;
-      const isDlq = isDeadLetterMessage(msg);
-      const entityLabel = getDisplayEntity(explorerSelection) ?? sourceQueue.trim();
-
-      addEventLogEntry({
-        id: runId,
-        time: new Date().toISOString(),
-        namespace,
-        entity: `${entityLabel}${msg.sequenceNumber != null ? ` #${msg.sequenceNumber}` : ""} → ${destQueue.trim()}`,
-        entityType: explorerSelection.kind === "subscription" ? "Subscription" : "Queue",
-        operation: "MoveMessage",
-        status: "running",
-      });
-      startMessageOperation(singleMessageKey, {
-        runId,
-        operation: "MoveMessage",
-        startedAt: new Date().toISOString(),
-      });
-
-      const params: Record<string, unknown> = {
-        action: "move",
-        sequenceNumber: singleMessageSequenceNumber,
-        isDlq,
-        destQueue: destQueue.trim(),
-        connectionId: conn.id,
-      };
-      addSingleMessageActionMetadata(params, msg);
-      if (explorerSelection.kind === "queue") {
-        params.queueName = explorerSelection.queueName;
-      } else if (explorerSelection.kind === "subscription") {
-        params.topicName = explorerSelection.topicName;
-        params.subscriptionName = explorerSelection.subscriptionName;
-      }
-
-      void runOperation("single_message_action", params, { scope: "atomic", runId })
-        .then(({ exitCode, errorMessage, contextCurrent }) => {
-          updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-          if (exitCode === 0 && contextCurrent !== false) {
-            useAppStore.getState().removePeekedMessageByKey(singleMessageKey);
-          }
-        })
-        .catch((error) => {
-          updateEventLogEntry(runId, "error", String(error));
-        })
-        .finally(() => {
-          useAppStore.getState().finishMessageOperation(singleMessageKey, runId);
-        });
+    const reportError = (error: unknown) => useAppStore.getState().setLastBrowseError(String(error));
+    if (singleMessageMoveTarget) {
+      if (limit) void executeSingleMessage(runOperation, singleMessageMoveTarget, explorerSelection, "move", limit, dest).catch(reportError);
       return;
     }
-
-    addEventLogEntry({
-      id: runId,
-      time: new Date().toISOString(),
-      namespace,
-      entity: `${sourceQueue.trim()} → ${destQueue.trim()}`,
-      entityType: isSubscriptionSource ? "Subscription" : "Queue",
-      operation: "Move",
-      status: "running",
-    });
-
-    const params: Record<string, unknown> = {
-      destQueue: destQueue.trim(),
-      mode,
-      connectionId: conn.id,
-    };
-
-    if (isSubscriptionSource && explorerSelection.kind === "subscription") {
-      params.topicName = explorerSelection.topicName;
-      params.subscriptionName = explorerSelection.subscriptionName;
-    } else {
-      params.sourceQueue = sourceQueue.trim();
-    }
-
-    void runOperation("move_messages", params, { runId })
-      .then(({ exitCode, errorMessage }) => {
-        updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-      })
-      .catch((error) => {
-        updateEventLogEntry(runId, "error", String(error));
-      });
+    void executeOperation(runOperation, "move_messages", {
+      connectionId: conn.id, destQueue: dest, mode,
+      ...(explorerSelection.kind === "subscription"
+        ? { topicName: explorerSelection.topicName, subscriptionName: explorerSelection.subscriptionName }
+        : { sourceQueue: sourceQueue.trim() }),
+    }, { runId: crypto.randomUUID() }).catch(reportError);
   };
 
   const queues = entities?.queues ?? [];
@@ -213,30 +129,30 @@ export function MoveMessagesModal() {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="bm-overlay"
       onClick={(e) => {
         if (e.target === overlayRef.current) close();
       }}
       onKeyDown={handleKeyDown}
     >
-      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" className="bg-white dark:bg-zinc-900 rounded-lg shadow-2xl border border-zinc-200 dark:border-zinc-700 w-full max-w-md max-h-[90vh] overflow-auto flex flex-col">
+      <div ref={dialogRef} role="dialog" aria-modal="true" aria-labelledby="move-dialog-title" className="bm-dialog max-w-lg">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-700">
-          <h2 id="move-dialog-title" className="text-sm font-semibold text-azure-dark dark:text-azure-light flex items-center gap-2">
-            <Icon name="move" size={14} className="text-azure-primary" />
+        <div className="bm-dialog-head">
+          <h2 id="move-dialog-title" className="flex items-center gap-2.5">
+            <Icon name="move" size={18} className="text-azure-700 dark:text-azure-400" />
             {isSingleMessage ? t("explorer.messageContext.moveMessageTitle") : t("explorer.moveModal.title")}
           </h2>
           <button
             aria-label={t("explorer.moveModal.close")}
             onClick={close}
-            className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="bm-icon-button"
           >
             <Icon name="close" size={15} />
           </button>
         </div>
 
         {/* Body */}
-        <div className="px-5 py-4 space-y-4">
+        <div className="min-h-0 space-y-4 overflow-auto px-5 py-4">
           <p className="text-xs break-words text-zinc-600 dark:text-zinc-300">
             {conn?.environment ? `${conn.environment} · ` : ""}{conn?.name} · {conn ? extractNamespace(conn.connectionString) : ""}
           </p>
@@ -261,7 +177,7 @@ export function MoveMessagesModal() {
                   readOnly={isSubscriptionSource}
                   placeholder={t("explorer.moveModal.sourcePlaceholder")}
                   className={[
-                    "text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200",
+                    "bm-field",
                     isSubscriptionSource ? "opacity-70 cursor-not-allowed" : "",
                   ].join(" ")}
                 />
@@ -289,7 +205,7 @@ export function MoveMessagesModal() {
               value={destQueue}
               onChange={(e) => setDestQueue(e.target.value)}
               placeholder={t("explorer.moveModal.destPlaceholder")}
-              className="text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+              className="bm-field"
             />
             {queues.length > 0 && (
               <datalist id="move-dest-queues">
@@ -331,12 +247,14 @@ export function MoveMessagesModal() {
             </div>
           )}
 
-          {/* Warning / note */}
+          {singleMessageMoveTarget && <SingleActionDetails selection={explorerSelection} limit={limit} action="move"
+            destination={destQueue.trim()} message={singleMessageMoveTarget} />}
+          <WriteConfirmation connection={conn} target={sourceQueue.trim()} onChange={setApproved} />
           {!isSingleMessage && <p className="text-xs font-medium break-words text-zinc-700 dark:text-zinc-200" aria-live="polite">
             {t("explorer.moveModal.scopeSummary", { mode: t(`modeSelector.${mode}`), source: sourceQueue, destination: destQueue || "…" })}
           </p>}
           <div className="flex items-start gap-2 px-3 py-2 rounded bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700">
-            <span className="text-amber-500 mt-0.5 shrink-0">⚠</span>
+            <Icon name="alertTriangle" size={14} className="mt-px shrink-0 text-amber-600 dark:text-amber-300" />
             <p className="text-[11px] text-amber-800 dark:text-amber-300">
               {isSingleMessage
                 ? t("explorer.messageContext.moveWarning")
@@ -346,17 +264,17 @@ export function MoveMessagesModal() {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-foot">
           <button
             onClick={close}
-            className="text-xs px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            className="bm-button"
           >
             {t("explorer.moveModal.close")}
           </button>
           <button
             onClick={handleMove}
             disabled={!canSubmit}
-            className="text-xs px-4 py-1.5 rounded bg-azure-primary text-white hover:bg-azure-primary/90 disabled:opacity-40 disabled:cursor-not-allowed"
+            className="bm-primary"
           >
             {t("explorer.moveModal.move")}
           </button>

@@ -40,7 +40,7 @@ export function TreeSection({ label, collapsed, onToggle, children }: TreeSectio
         type="button"
         onClick={onToggle}
         aria-expanded={!collapsed}
-        className="flex items-center gap-1 w-full px-2 py-1 text-xs font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider hover:text-azure-dark dark:hover:text-azure-light"
+        className="flex items-center gap-1 w-full px-2 py-2 text-[11px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider hover:text-azure-dark dark:hover:text-azure-light"
       >
         <svg
           width={12}
@@ -174,6 +174,7 @@ function treeItemAreEqual(prev: TreeItemProps, next: TreeItemProps): boolean {
     prev.counts === next.counts && // Immer structural sharing: same ref if unchanged
     prev.pinKey === next.pinKey &&
     prev.isPinned === next.isPinned &&
+    !!prev.onDelete === !!next.onDelete &&
     prev.threshold === next.threshold &&
     prev.flash === next.flash &&
     prev.sparkline === next.sparkline // Immer structural sharing: new ref only when data changes
@@ -202,9 +203,9 @@ export const TreeItem = memo(function TreeItem({ label, itemTitle, icon, isSelec
     <div
       onClick={onClick}
       className={[
-        "group relative flex flex-col items-stretch w-full rounded-sm cursor-pointer",
+        "group relative flex flex-col items-stretch w-full cursor-pointer",
         isSelected
-          ? "bg-azure-primary/10"
+          ? "bg-azure-100/70 shadow-[inset_3px_0_0_#166bc1] dark:bg-azure-900/40"
           : "hover:bg-zinc-100 dark:hover:bg-zinc-800",
         flash && !isSelected ? "animate-count-flash" : "",
       ].join(" ")}
@@ -217,21 +218,21 @@ export const TreeItem = memo(function TreeItem({ label, itemTitle, icon, isSelec
           indent ? "pl-7" : "pl-4",
           pinKey != null || onDelete != null || onSetThreshold != null ? "pr-1" : "pr-2",
           isSelected
-            ? "text-azure-primary font-medium"
+            ? "text-azure-800 dark:text-azure-200 font-semibold"
             : "text-azure-secondary dark:text-zinc-300",
         ].join(" ")}
       >
         <Icon
           name={icon}
           size={13}
-          className={isSelected ? "text-azure-primary" : "text-zinc-400 dark:text-zinc-500 shrink-0"}
+          className={isSelected ? "text-azure-700 dark:text-azure-300" : "text-zinc-400 dark:text-zinc-500 shrink-0"}
         />
         <span className="min-w-0 flex-1 break-all">{label}</span>
       </button>
       <div className={`flex flex-wrap items-center gap-x-1 gap-y-1 pb-1 pr-1 ${indent ? "pl-12" : "pl-[37px]"}`}>
         {counts != null && (
           <span
-            className="flex shrink-0 items-center gap-1 text-[10px] tabular-nums"
+            className="flex shrink-0 items-center gap-1 text-[11px] tabular-nums"
             title={
               countStatus?.error ? `${t("explorer.sidebar.countStale")} ${countStatus.error}` : countStatus?.updatedAt ? t("explorer.sidebar.countUpdated", { time: new Date(countStatus.updatedAt).toLocaleTimeString() }) : breached
                 ? t("explorer.sidebar.dlqThresholdBreached", { count: counts.dlq, threshold })
@@ -334,6 +335,7 @@ export const TreeItem = memo(function TreeItem({ label, itemTitle, icon, isSelec
 
 interface TopicNodeProps {
   topic: string;
+  canDelete: boolean;
   subscriptions: string[];
   subCounts: Map<string, { active: number; dlq: number }>;
   dlqThresholds: Record<string, number>;
@@ -343,7 +345,7 @@ interface TopicNodeProps {
   subSparklines?: Map<string, number[]>;
 }
 
-export function TopicNode({ topic, subscriptions, subCounts, dlqThresholds, onSetThreshold, onRefreshSubscriptionCount, changedSet, subSparklines }: TopicNodeProps) {
+export function TopicNode({ topic, canDelete, subscriptions, subCounts, dlqThresholds, onSetThreshold, onRefreshSubscriptionCount, changedSet, subSparklines }: TopicNodeProps) {
   const { t } = useTranslation();
   const { explorerSelection, setExplorerSubscription, pinnedEntities, togglePin, setDeleteEntityTarget } = useAppStore(useShallow((state) => ({
     explorerSelection: state.explorerSelection,
@@ -381,15 +383,17 @@ export function TopicNode({ topic, subscriptions, subCounts, dlqThresholds, onSe
           <Icon name="topic" size={13} className="text-zinc-400 dark:text-zinc-500 shrink-0" />
           <span className="truncate">{topic}</span>
         </button>
-        <button
-          type="button"
-          onClick={(e) => { e.stopPropagation(); setDeleteEntityTarget({ type: "topic", name: topic }); }}
-          title={t("explorer.sidebar.deleteTitle")}
-          aria-label={t("explorer.sidebar.deleteTitle")}
-          className="shrink-0 p-0.5 mr-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-red-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500 transition-opacity"
-        >
-          <Icon name="trash" size={11} />
-        </button>
+        {canDelete && (
+          <button
+            type="button"
+            onClick={(e) => { e.stopPropagation(); setDeleteEntityTarget({ type: "topic", name: topic }); }}
+            title={t("explorer.sidebar.deleteTitle")}
+            aria-label={t("explorer.sidebar.deleteTitle")}
+            className="shrink-0 p-0.5 mr-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-red-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500 transition-opacity"
+          >
+            <Icon name="trash" size={11} />
+          </button>
+        )}
       </div>
       {expanded &&
         subscriptions.map((sub) => {
@@ -411,7 +415,7 @@ export function TopicNode({ topic, subscriptions, subCounts, dlqThresholds, onSe
               pinKey={pinKey}
               isPinned={pinnedSet.has(pinKey)}
               onTogglePin={() => togglePin(pinKey)}
-              onDelete={() => setDeleteEntityTarget({ type: "subscription", name: sub, topicName: topic })}
+              onDelete={canDelete ? () => setDeleteEntityTarget({ type: "subscription", name: sub, topicName: topic }) : undefined}
               threshold={dlqThresholds[thresholdKey] ?? null}
               onSetThreshold={(v) => onSetThreshold(thresholdKey, v)}
               onRefreshCount={onRefreshSubscriptionCount ? () => onRefreshSubscriptionCount(topic, sub) : undefined}

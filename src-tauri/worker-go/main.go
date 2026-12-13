@@ -23,7 +23,7 @@ var stdoutMu sync.Mutex
 // wg tracks in-flight handler goroutines so main() can wait for them before exiting.
 var wg sync.WaitGroup
 
-const protocolVersion = 2
+const protocolVersion = 3
 const maxConcurrentHandlers = 8
 
 var handlerSlots = make(chan struct{}, maxConcurrentHandlers)
@@ -132,17 +132,18 @@ type cancellableHandlerFn func(ctx context.Context, params json.RawMessage) (any
 
 var handlers = map[string]handlerFn{
 	"health":                    handleHealth,
+	"recoveryScanBudget":        handleRecoveryScanBudget,
 	"listEntities":              handleListEntities,
 	"getQueueCount":             handleGetQueueCount,
 	"getSubscriptionCount":      handleGetSubscriptionCount,
 	"getEntityCounts":           handleGetEntityCounts,
-	"sendMessage":               handleSendMessage,
 	"createQueue":               handleCreateQueue,
 	"createTopic":               handleCreateTopic,
 	"createSubscription":        handleCreateSubscription,
 	"deleteQueue":               handleDeleteQueue,
 	"deleteTopic":               handleDeleteTopic,
 	"deleteSubscription":        handleDeleteSubscription,
+	"getTopicProperties":        handleGetTopicProperties,
 	"getQueueProperties":        handleGetQueueProperties,
 	"getSubscriptionProperties": handleGetSubscriptionProperties,
 	"sessionState":              handleSessionState,
@@ -153,11 +154,13 @@ var handlers = map[string]handlerFn{
 }
 
 var cancellableHandlers = map[string]cancellableHandlerFn{
+	"sendMessage":              handleSendMessage,
 	"emptyMessages":            handleEmptyMessages,
 	"moveMessages":             handleMoveMessages,
 	"republishSubscriptionDlq": handleRepublishSubscriptionDlq,
 	"peekMessages":             handlePeekMessages,
 	"singleMessageAction":      handleSingleMessageAction,
+	"recoverDlq":               handleRecoverDlq,
 }
 
 func handleHealth(_ json.RawMessage) (any, error) {
@@ -278,6 +281,11 @@ func dispatch(line string) {
 		go func(id string, fn cancellableHandlerFn, params json.RawMessage) {
 			defer wg.Done()
 			defer finishRun(runID, run)
+			if req.Method == "sendMessage" {
+				var cancel context.CancelFunc
+				ctx, cancel = sendDispatchContext(ctx, params, run.tracker.started)
+				defer cancel()
+			}
 			heartbeatDone := make(chan struct{})
 			defer close(heartbeatDone)
 			go func() {
@@ -298,7 +306,7 @@ func dispatch(line string) {
 				defer func() { <-handlerSlots }()
 			case <-ctx.Done():
 				if hasStructuredOutcome(req.Method) {
-					sendResponse(id, run.tracker.finish(runID, context.Canceled))
+					sendResponse(id, run.tracker.finish(runID, ctx.Err()))
 					return
 				}
 				sendErrorCode(id, "cancelled", "Operation cancelled.")
@@ -306,7 +314,8 @@ func dispatch(line string) {
 			}
 			result, err := fn(ctx, params)
 			if hasStructuredOutcome(req.Method) {
-				if ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
+				// A successful manual send has no remaining source settlement.
+				if req.Method != "sendMessage" && ctx.Err() != nil && !errors.Is(err, ctx.Err()) {
 					err = errors.Join(err, ctx.Err())
 				}
 				sendResponse(id, run.tracker.finish(runID, err))

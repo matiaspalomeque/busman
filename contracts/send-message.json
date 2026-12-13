@@ -1,0 +1,14 @@
+{
+  "entityName": "orders",
+  "entityKind": "queue",
+  "connectionId": "connection-1",
+  "runId": "send-42",
+  "deadlineUnixMs": 1800000000000,
+  "message": {
+    "body": "/4AG",
+    "bodyEncoding": "base64",
+    "messageId": "msg-42",
+    "contentType": "application/octet-stream",
+    "applicationProperties": { "order": 12 }
+  }
+}

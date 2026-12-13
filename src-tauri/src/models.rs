@@ -1,12 +1,24 @@
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+#[derive(Debug, Default, Serialize, Deserialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum AuthMode {
+    #[default]
+    Sas,
+    AzureCli,
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Connection {
     pub id: String,
     pub name: String,
     #[serde(rename = "connectionString")]
     pub connection_string: String,
+    #[serde(default, rename = "authMode")]
+    pub auth_mode: AuthMode,
+    #[serde(default, rename = "readOnly")]
+    pub read_only: bool,
     #[serde(default)]
     pub env: HashMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

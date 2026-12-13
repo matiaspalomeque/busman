@@ -3,13 +3,13 @@ import { useTranslation } from "react-i18next";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { bodyString, formatBodyJson } from "../../utils/messageBody";
 
-export function MessageBody({ body, onExpand }: { body: unknown; onExpand?: () => void }) {
+export function MessageBody({ body, binary, onExpand }: { body: unknown; binary?: boolean; onExpand?: () => void }) {
   const { t } = useTranslation();
   const [formatted, setFormatted] = useState(true);
   const [query, setQuery] = useState("");
   const [match, setMatch] = useState(-1);
   const [copyStatus, setCopyStatus] = useState("");
-  const text = useMemo(() => formatted ? formatBodyJson(body) : bodyString(body), [body, formatted]);
+  const text = useMemo(() => formatted && !binary ? formatBodyJson(body) : bodyString(body), [body, formatted, binary]);
   const displayText = useMemo(() => text.replace(/\r\n?/g, "\n"), [text]);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const matches = useMemo(() => {
@@ -34,7 +34,7 @@ export function MessageBody({ body, onExpand }: { body: unknown; onExpand?: () =
   return <div className="flex grow shrink-0 flex-col gap-2 p-3">
     <div className="flex flex-wrap items-center gap-2">
       <div className="flex flex-wrap gap-2 text-[11px] text-azure-primary">
-        <button onClick={() => { setFormatted((value) => !value); setMatch(-1); }} aria-pressed={formatted} className="rounded border border-zinc-300 dark:border-zinc-600 px-2 py-1">{t(formatted ? "explorer.properties.formatted" : "explorer.properties.raw")}</button>
+        {binary ? <span>{t("safety.binary")}</span> : <button onClick={() => { setFormatted((value) => !value); setMatch(-1); }} aria-pressed={formatted} className="rounded border border-zinc-300 dark:border-zinc-600 px-2 py-1">{t(formatted ? "explorer.properties.formatted" : "explorer.properties.raw")}</button>}
         <button onClick={() => void copy()} className="rounded border border-zinc-300 dark:border-zinc-600 px-2 py-1">{t("explorer.properties.copyBody")}</button>
         {onExpand && <button onClick={onExpand} className="rounded border border-zinc-300 dark:border-zinc-600 px-2 py-1">{t("explorer.properties.expand")}</button>}
         <span role="status" className="text-zinc-500">{copyStatus}</span>
@@ -53,7 +53,7 @@ export function MessageBody({ body, onExpand }: { body: unknown; onExpand?: () =
   </div>;
 }
 
-export function ExpandedMessageBody({ body, onClose }: { body: unknown; onClose: () => void }) {
+export function ExpandedMessageBody({ body, binary, onClose }: { body: unknown; binary?: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog);
@@ -63,7 +63,7 @@ export function ExpandedMessageBody({ body, onClose }: { body: unknown; onClose:
       <div className="flex items-center justify-between px-3 py-2 border-b border-zinc-200 dark:border-zinc-700">
         <h2>{t("explorer.properties.body")}</h2><button onClick={onClose} className="text-xs p-2">{t("explorer.properties.close")}</button>
       </div>
-      <MessageBody body={body} />
+      <MessageBody body={body} binary={binary} />
     </div>
   </div>;
 }

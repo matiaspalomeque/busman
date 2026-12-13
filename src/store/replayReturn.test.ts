@@ -84,3 +84,27 @@ describe("resend return detection", () => {
     expect(JSON.stringify(loaded.entries)).not.toContain("body");
   });
 });
+
+describe("recovery return detection", () => {
+  it.each(["stopped", "error", "unknown"] as const)("deduplicates returns without changing a %s result", (status) => {
+    const state = useAppStore.getState();
+    const runId = "recovery";
+    const now = new Date().toISOString();
+    state.addEventLogEntry({
+      ...entry(runId), operation: "Recovery", status,
+      outcome: { version: 1, runId, status, startedAt: now, finishedAt: now,
+        counts: { sent: 2, settled: 2, sendUnconfirmed: status === "unknown" ? 1 : 0, settlementUnconfirmed: 0, sources: {} } },
+    });
+    const first = returnedMessage(runId);
+    const second = { ...first, sequenceNumber: "9223372036854775807" };
+    state.recordReplayReturns([first, { ...first, sequenceNumber: "15", sourceSubQueue: "transferDeadLetter" }]);
+    state.setPeekResults([first, first, second]);
+    state.appendPeekResults([second]);
+    state.setExplorerQueue("elsewhere");
+    state.setPeekResults([{ ...first, sequenceNumber: "8" }]);
+    const observed = loadOperationJournal().entries[0];
+    expect(observed.status).toBe(status);
+    expect(observed.replayReturn).toBeUndefined();
+    expect(observed.replayReturns?.map((item) => item.sequenceNumber)).toEqual([first.sequenceNumber, second.sequenceNumber]);
+  });
+});

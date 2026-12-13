@@ -1,4 +1,5 @@
 import type { PeekedMessage, SendMessageDraft } from "../../types";
+import { REPLAY_RUN_ID_PROPERTY } from "../../utils/messageOperation";
 import { bodyString, formatBodyJson, serializeMessage } from "../../utils/messageBody";
 import type { useAppStore } from "../../store/appStore";
 
@@ -13,7 +14,7 @@ export function copySequenceNumber(msg: PeekedMessage): void {
 }
 
 export function copyMessageBody(msg: PeekedMessage): void {
-  void navigator.clipboard.writeText(formatBodyJson(msg.body));
+  void navigator.clipboard.writeText(msg.bodyEncoding === "base64" ? bodyString(msg.body) : formatBodyJson(msg.body));
 }
 
 export function copyMessageJson(msg: PeekedMessage): void {
@@ -22,13 +23,16 @@ export function copyMessageJson(msg: PeekedMessage): void {
 
 export function openResend(msg: PeekedMessage, store: Store): void {
   const raw = bodyString(msg.body);
+  const properties = { ...msg.applicationProperties };
+  delete properties[REPLAY_RUN_ID_PROPERTY];
   const draft: SendMessageDraft = {
+    bodyEncoding: msg.bodyEncoding,
     body: raw,
     contentType: msg.contentType ?? undefined,
     subject: msg.subject ?? undefined,
     correlationId: msg.correlationId ?? undefined,
     sessionId: msg.sessionId ?? undefined,
-    applicationProperties: msg.applicationProperties ?? undefined,
+    applicationProperties: Object.keys(properties).length ? properties : undefined,
   };
   store.setSendDraft(draft);
   store.setIsSendModalOpen(true);

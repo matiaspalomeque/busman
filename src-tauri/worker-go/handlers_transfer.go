@@ -309,8 +309,8 @@ func destinationPolicy(
 	}
 }
 
-func inspectDestinationPolicy(ctx context.Context, connectionString string, destination messageDestination) (destinationSendPolicy, error) {
-	adminClient, err := getAdminClient(connectionString)
+func inspectDestinationPolicy(ctx context.Context, connection busConnection, destination messageDestination) (destinationSendPolicy, error) {
+	adminClient, err := getAdminClient(connection)
 	if err != nil {
 		return destinationSendPolicy{}, err
 	}

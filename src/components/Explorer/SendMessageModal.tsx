@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { invoke } from "@tauri-apps/api/core";
+import { useScript } from "../../hooks/useScript";
+import { executeOperation, type SendPayload } from "../../utils/executeOperation";
+import { REPLAY_RUN_ID_PROPERTY } from "../../utils/messageOperation";
+import { base64ByteLength } from "../../utils/base64";
+import { WriteConfirmation } from "./WriteConfirmation";
 import { useAppStore, selectActiveConnection } from "../../store/appStore";
+import { EnvironmentBadge } from "./EnvironmentBadge";
 import { Icon } from "../Common/Icon";
-import { extractNamespace } from "../../utils/connection";
 import { formatBodyJson } from "../../utils/messageBody";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { useMessageTemplates, type MessageTemplate } from "../../hooks/useMessageTemplates";
@@ -16,7 +20,7 @@ interface AppProperty {
 }
 
 function propertyRows(properties?: Record<string, unknown>): AppProperty[] {
-  return Object.entries(properties ?? {}).map(([key, value]) => ({ key, value }));
+  return Object.entries(properties ?? {}).filter(([key]) => key !== REPLAY_RUN_ID_PROPERTY).map(([key, value]) => ({ key, value }));
 }
 
 function extractSendTarget(sel: ExplorerSelection): { entityName: string; entityType: "Queue" | "Topic" } {
@@ -38,14 +42,22 @@ export function SendMessageModal() {
     sendDraft,
     setSendDraft,
     setIsSendModalOpen,
-    addEventLogEntry,
-    updateEventLogEntry,
   } = useAppStore();
 
-  const initialTarget = extractSendTarget(explorerSelection);
+  const { runOperation } = useScript();
+  const [initialTarget] = useState(() => extractSendTarget(explorerSelection));
+  const [approved, setApproved] = useState(false);
+  const [bodyEncoding, setBodyEncoding] = useState(sendDraft?.bodyEncoding ?? "utf8");
+  const [approvalKey, setApprovalKey] = useState(0);
+  const generation = useAppStore.getState().connectionGeneration;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
   const [entityName, setEntityName] = useState(initialTarget.entityName);
   const [body, setBody] = useState(sendDraft?.body ?? "");
-  const [contentType, setContentType] = useState(sendDraft?.contentType ?? "application/json");
+  const [contentType, setContentType] = useState(sendDraft?.contentType ?? (bodyEncoding === "base64" ? "application/octet-stream" : "application/json"));
   const [subject, setSubject] = useState(sendDraft?.subject ?? "");
   const [messageId, setMessageId] = useState("");
   const [correlationId, setCorrelationId] = useState(sendDraft?.correlationId ?? "");
@@ -53,7 +65,7 @@ export function SendMessageModal() {
   const [scheduled, setScheduled] = useState("");
   const [appProps, setAppProps] = useState(() => propertyRows(sendDraft?.applicationProperties));
   const applicationProperties = Object.fromEntries(
-    appProps.filter(({ key }) => key.trim()).map(({ key, value }) => [key.trim(), value])
+    appProps.filter(({ key }) => key.trim() && key.trim() !== REPLAY_RUN_ID_PROPERTY).map(({ key, value }) => [key.trim(), value])
   );
   const [showAdvanced, setShowAdvanced] = useState(false);
   const [status, setStatus] = useState<{ ok: boolean; text: string } | null>(null);
@@ -87,7 +99,8 @@ export function SendMessageModal() {
 
   const loadTemplate = (tpl: MessageTemplate) => {
     setBody(tpl.body);
-    setContentType(tpl.contentType ?? "application/json");
+    setBodyEncoding(tpl.bodyEncoding ?? "utf8");
+    setContentType(tpl.contentType ?? (tpl.bodyEncoding === "base64" ? "application/octet-stream" : "application/json"));
     setSubject(tpl.subject ?? "");
     setCorrelationId(tpl.correlationId ?? "");
     setSessionId(tpl.sessionId ?? "");
@@ -105,7 +118,7 @@ export function SendMessageModal() {
     saveTemplate(
       tplName,
       {
-        body,
+        body, bodyEncoding,
         contentType: contentType || undefined,
         subject: subject || undefined,
         correlationId: correlationId || undefined,
@@ -144,18 +157,25 @@ export function SendMessageModal() {
   });
 
   const handleSend = async () => {
-    if (!conn || !entityName.trim()) return;
+    if (!approved || !conn || conn.readOnly || sending || !entityName.trim()) return;
+    if (bodyEncoding === "base64" && base64ByteLength(body) == null) {
+      setStatus({ ok: false, text: t("safety.invalidBase64") });
+      return;
+    }
+    if (appProps.some(({ key }) => key.trim() === REPLAY_RUN_ID_PROPERTY)) {
+      setStatus({ ok: false, text: t("safety.reserved") });
+      return;
+    }
 
     const runId = crypto.randomUUID();
-    const namespace = extractNamespace(conn.connectionString);
-    const currentTarget = extractSendTarget(explorerSelection);
+    const deadlineUnixMs = Date.now() + 60_000;
     const targetName = entityName.trim();
 
-    const message: Record<string, unknown> = {
-      body,
+    const message: SendPayload = {
+      body, bodyEncoding,
       contentType: contentType || undefined,
       subject: subject || undefined,
-      messageId: messageId || undefined,
+      messageId: messageId || crypto.randomUUID(),
       correlationId: correlationId || undefined,
       sessionId: sessionId || undefined,
       scheduledEnqueueTimeUtc: scheduled
@@ -166,10 +186,9 @@ export function SendMessageModal() {
 
     setSending(true);
     setStatus(null);
-    let eventStarted = false;
 
     try {
-      if (currentTarget.entityType === "Queue") {
+      if (initialTarget.entityType === "Queue") {
         let requiresSession: boolean;
         if (
           entityProperties?.kind === "queue" &&
@@ -200,30 +219,23 @@ export function SendMessageModal() {
         }
       }
 
-      addEventLogEntry({
-        id: runId,
-        time: new Date().toISOString(),
-        namespace,
-        entity: targetName,
-        entityType: currentTarget.entityType,
-        operation: "Send",
-        status: "running",
-      });
-      eventStarted = true;
-      await invoke("send_message", {
-        args: {
-          entityName: targetName,
-          entityKind: currentTarget.entityType.toLowerCase(),
-          connectionId: conn.id,
-          message,
-        },
-      });
-      setStatus({ ok: true, text: t("explorer.sendModal.success") });
-      updateEventLogEntry(runId, "success");
+      if (!mounted.current) return;
+      if (generation !== useAppStore.getState().connectionGeneration) throw new Error(t("safety.changed"));
+      if (Date.now() >= deadlineUnixMs) throw new Error(t("explorer.sendModal.sessionValidationFailed", { error: "Timeout" }));
+      const result = await executeOperation(runOperation, "send_message", {
+        entityName: targetName, entityKind: initialTarget.entityType === "Topic" ? "topic" : "queue",
+        connectionId: conn.id, message, deadlineUnixMs,
+      }, { runId, scope: "atomic" });
+      setApprovalKey(key => key + 1);
+      if (result.exitCode === -2) {
+        setStatus({ ok: false, text: t("safety.uncertain", { id: message.messageId }) });
+      } else if (result.exitCode !== 0) {
+        setStatus({ ok: false, text: result.errorMessage ?? t("explorer.eventLog.statusError") });
+      } else {
+        setStatus({ ok: true, text: t("explorer.sendModal.success") });
+      }
     } catch (err) {
-      const msg = String(err);
-      setStatus({ ok: false, text: msg });
-      if (eventStarted) updateEventLogEntry(runId, "error", msg);
+      setStatus({ ok: false, text: String(err) });
     } finally {
       setSending(false);
     }
@@ -237,22 +249,23 @@ export function SendMessageModal() {
   return (
     <div
       ref={overlayRef}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 backdrop-blur-sm"
+      className="bm-overlay"
       onClick={(e) => {
         if (e.target === overlayRef.current) close();
       }}
     >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="send-message-title" className="flex h-[min(42rem,90vh)] w-full max-w-2xl flex-col rounded-lg border border-zinc-200 bg-white shadow-2xl dark:border-zinc-700 dark:bg-zinc-900">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="send-message-title" className="bm-dialog h-[min(42rem,94vh)] max-w-2xl">
         {/* Header */}
-        <div className="flex items-center justify-between px-5 py-3.5 border-b border-zinc-200 dark:border-zinc-700">
-          <h2 id="send-message-title" className="text-sm font-semibold text-azure-dark dark:text-azure-light flex items-center gap-2">
-            <Icon name="send" size={14} className="text-azure-primary" />
+        <div className="bm-dialog-head">
+          <h2 id="send-message-title" className="flex items-center gap-2.5">
+            <Icon name="send" size={18} className="text-azure-700 dark:text-azure-400" />
             {t("explorer.sendModal.title")}
           </h2>
+          {conn && <EnvironmentBadge connection={conn} />}
           <button
             onClick={close}
             aria-label={t("explorer.sendModal.close")}
-            className="p-1 rounded text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800"
+            className="bm-icon-button"
           >
             <Icon name="close" size={15} />
           </button>
@@ -269,7 +282,7 @@ export function SendMessageModal() {
                 onClick={() => setTplDropdownOpen((o) => !o)}
                 aria-haspopup="listbox"
                 aria-expanded={tplDropdownOpen}
-                className="flex w-full items-center gap-1.5 rounded border border-zinc-300 dark:border-zinc-600 px-2.5 py-1.5 text-xs text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+                className="bm-button w-full"
               >
                 <Icon name="bookmark" size={12} />
                 <span className="flex-1 truncate text-left">
@@ -331,7 +344,7 @@ export function SendMessageModal() {
                 }}
                 onClick={() => { setTplDropdownOpen(false); setTplName(""); }}
                 title={t("explorer.sendModal.templates.save")}
-                className="flex flex-shrink-0 items-center gap-1.5 rounded border border-zinc-300 dark:border-zinc-600 px-2.5 py-1.5 text-xs text-zinc-500 dark:text-zinc-400 hover:bg-zinc-50 dark:hover:bg-zinc-800 transition-colors"
+                className="bm-button shrink-0"
               >
                 <Icon name="bookmark" size={12} />
                 <span className="hidden sm:inline">
@@ -370,18 +383,6 @@ export function SendMessageModal() {
             )}
           </div>
 
-          {/* Reserved flash slot avoids moving the form when a template is saved. */}
-          <div className="min-h-4" aria-live="polite">
-            {saveFlash && (
-              <div role="status" className="flex items-center gap-1.5 text-xs text-green-600 dark:text-green-400">
-                <svg width={12} height={12} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.5} strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="20 6 9 17 4 12" />
-                </svg>
-                {t("explorer.sendModal.templates.saved")}
-              </div>
-            )}
-          </div>
-
           {/* Divider */}
           <div className="border-t border-zinc-100 dark:border-zinc-800" />
 
@@ -396,20 +397,27 @@ export function SendMessageModal() {
               value={entityName}
               onChange={(e) => setEntityName(e.target.value)}
               placeholder={t("explorer.sendModal.entityPlaceholder")}
-              className="text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+              className="bm-field"
             />
           </div>
 
+          {initialTarget.entityType === "Topic" && <p className="text-xs text-amber-600 dark:text-amber-400">{t("safety.fanout")}</p>}
+
           {/* Body */}
           <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center gap-3">
               <label htmlFor="send-body" className="text-xs font-medium text-zinc-600 dark:text-zinc-300">{t("explorer.sendModal.body")}</label>
-              <button
+              <select aria-label={t("safety.encoding")} className="bm-field mr-auto min-h-7 py-1 text-[11px]"
+                value={bodyEncoding} onChange={event => setBodyEncoding(event.target.value === "base64" ? "base64" : "utf8")}>
+                <option value="utf8">UTF-8</option>
+                <option value="base64">{t("safety.binary")}</option>
+              </select>
+              {bodyEncoding === "utf8" && <button
                 onClick={() => setBody(formatBodyJson(body))}
-                className="text-[10px] text-azure-primary hover:underline"
+                className="text-[11px] font-medium text-azure-700 hover:underline dark:text-azure-300"
               >
                 {t("explorer.sendModal.formatJson")}
-              </button>
+              </button>}
             </div>
             <textarea
               id="send-body"
@@ -418,21 +426,22 @@ export function SendMessageModal() {
               onChange={(e) => setBody(e.target.value)}
               rows={8}
               placeholder={t("explorer.sendModal.bodyPlaceholder")}
-              className="selectable text-xs px-2.5 py-2 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary font-mono resize-y dark:text-zinc-200"
+              className="bm-field selectable resize-y bg-zinc-50 p-3 font-mono leading-5 dark:bg-zinc-950"
             />
           </div>
 
           {/* Content type */}
           <div className="flex flex-col gap-1">
-            <label className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            <label htmlFor="send-content-type" className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
               {t("explorer.sendModal.contentType")}
             </label>
             <input
               type="text"
+              id="send-content-type"
               value={contentType}
               onChange={(e) => setContentType(e.target.value)}
               placeholder={t("explorer.sendModal.contentTypePlaceholder")}
-              className="text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+              className="bm-field"
             />
           </div>
 
@@ -470,9 +479,10 @@ export function SendMessageModal() {
                   </label>
                   <input
                     type="text"
+                    aria-label={label}
                     value={value}
                     onChange={(e) => set(e.target.value)}
-                    className="text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+                    className="bm-field"
                   />
                 </div>
               ))}
@@ -485,9 +495,10 @@ export function SendMessageModal() {
                 <div className="flex gap-1.5">
                   <input
                     type="text"
+                    aria-label={t("explorer.sendModal.messageId")}
                     value={messageId}
                     onChange={(e) => setMessageId(e.target.value)}
-                    className="flex-1 text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+                    className="flex-1 bm-field"
                   />
                   <button
                     onClick={() => setMessageId(crypto.randomUUID())}
@@ -505,9 +516,10 @@ export function SendMessageModal() {
                 </label>
                 <input
                   type="datetime-local"
+                  aria-label={t("explorer.sendModal.scheduledTime")}
                   value={scheduled}
                   onChange={(e) => setScheduled(e.target.value)}
-                  className="text-xs px-2.5 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+                  className="bm-field"
                 />
               </div>
 
@@ -519,7 +531,7 @@ export function SendMessageModal() {
                   </label>
                   <button
                     onClick={addAppProp}
-                    className="text-[10px] text-azure-primary hover:underline"
+                    className="text-[11px] font-medium text-azure-700 hover:underline dark:text-azure-300"
                   >
                     {t("explorer.sendModal.addProp")}
                   </button>
@@ -531,16 +543,17 @@ export function SendMessageModal() {
                       value={row.key}
                       onChange={(e) => updateAppProp(i, "key", e.target.value)}
                       placeholder={t("explorer.sendModal.appPropKeyPlaceholder")}
-                      className="flex-1 text-xs px-2 py-1 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+                      className="bm-field flex-1"
                     />
                     <input
                       type="text"
                       value={String(row.value ?? "")}
                       onChange={(e) => updateAppProp(i, "value", e.target.value)}
                       placeholder={t("explorer.sendModal.appPropValuePlaceholder")}
-                      className="flex-1 text-xs px-2 py-1 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
+                      className="bm-field flex-1"
                     />
                     <button
+                      aria-label={t("investigations.remove") + " " + (row.key || i + 1)}
                       onClick={() => removeAppProp(i)}
                       className="text-zinc-400 hover:text-red-500"
                     >
@@ -555,7 +568,11 @@ export function SendMessageModal() {
         </div>
 
         {/* Persistent feedback slot stays visible without resizing the modal. */}
-        <div className="min-h-[3rem] shrink-0 px-5 pb-2 pt-1" aria-live={status?.ok === false ? "assertive" : "polite"}>
+        <div className="max-h-[35vh] min-h-9 shrink-0 space-y-2 overflow-auto px-5 pb-2 pt-1" aria-live={status?.ok === false ? "assertive" : "polite"}>
+          {saveFlash && <div role="status" className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400">
+            <Icon name="present" size={14} />{t("explorer.sendModal.templates.saved")}
+          </div>}
+          <WriteConfirmation key={approvalKey} connection={conn} target={entityName.trim()} onChange={setApproved} />
           {status && (
             <div
               role={status.ok ? "status" : "alert"}
@@ -572,17 +589,17 @@ export function SendMessageModal() {
         </div>
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2 px-5 py-3 border-t border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-foot">
           <button
             onClick={close}
-            className="text-xs px-3 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 hover:bg-zinc-100 dark:hover:bg-zinc-800 text-zinc-600 dark:text-zinc-300"
+            className="bm-button"
           >
             {t("explorer.sendModal.close")}
           </button>
           <button
             onClick={() => void handleSend()}
-            disabled={sending || !entityName.trim() || !conn}
-            className="flex items-center gap-1.5 text-xs px-4 py-1.5 rounded bg-azure-primary text-white hover:bg-azure-primary/90 disabled:opacity-40 disabled:cursor-not-allowed"
+            disabled={sending || !entityName.trim() || !approved || !conn || conn.readOnly}
+            className="bm-primary"
           >
             {sending && (
               <span className="w-3 h-3 border-2 border-white border-t-transparent rounded-full animate-spin" />

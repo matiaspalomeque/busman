@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Azure/azure-sdk-for-go/sdk/azcore/policy"
 	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus"
 	"github.com/Azure/go-amqp"
 )
@@ -28,10 +29,10 @@ func isSessionRequiredForBrowse(err error) bool {
 // The Go SDK opens a receive link before peeking. The management request
 // can peek across all sessions without attaching a data receiver or locking a session.
 type managementPeekReceiver struct {
-	connectionString string
-	entityPath       string
-	conn             *amqp.Conn
-	link             *browseManagementLink
+	connection busConnection
+	entityPath string
+	conn       *amqp.Conn
+	link       *browseManagementLink
 }
 
 func (r *managementPeekReceiver) PeekMessages(
@@ -80,7 +81,7 @@ func (r *managementPeekReceiver) PeekMessages(
 func (r *managementPeekReceiver) open(ctx context.Context) error {
 	// The SDK already validated this connection string on the standard path.
 	fields := make(map[string]string)
-	for _, part := range strings.Split(r.connectionString, ";") {
+	for _, part := range strings.Split(r.connection.connectionString, ";") {
 		key, value, ok := strings.Cut(part, "=")
 		if ok {
 			fields[strings.ToLower(key)] = value
@@ -113,17 +114,11 @@ func (r *managementPeekReceiver) open(ctx context.Context) error {
 		return err
 	}
 
-	audience := address + r.entityPath
-	token, expiry := browseSASToken(fields, audience)
-	_, status, err := cbs.request(ctx, &amqp.Message{
-		ApplicationProperties: map[string]any{
-			"operation":  "put-token",
-			"type":       "servicebus.windows.net:sastoken",
-			"name":       audience,
-			"expiration": expiry,
-		},
-		Value: token,
-	})
+	claim, err := r.connection.browseClaim(ctx, fields, address+r.entityPath)
+	if err != nil {
+		return err
+	}
+	_, status, err := cbs.request(ctx, claim)
 	if err != nil {
 		return err
 	}
@@ -137,6 +132,31 @@ func (r *managementPeekReceiver) open(ctx context.Context) error {
 	}
 	r.link, err = newBrowseManagementLink(ctx, managementSession, r.entityPath+"/$management")
 	return err
+}
+
+func (c busConnection) browseClaim(ctx context.Context, fields map[string]string, audience string) (*amqp.Message, error) {
+	var token, expiry, tokenType string
+	if c.credential != nil {
+		accessToken, err := c.credential.GetToken(ctx, policy.TokenRequestOptions{Scopes: []string{serviceBusScope}})
+		if err != nil {
+			return nil, err
+		}
+		token = accessToken.Token
+		expiry = strconv.FormatInt(accessToken.ExpiresOn.Unix(), 10)
+		tokenType = "jwt"
+	} else {
+		token, expiry = browseSASToken(fields, audience)
+		tokenType = "servicebus.windows.net:sastoken"
+	}
+	return &amqp.Message{
+		ApplicationProperties: map[string]any{
+			"operation":  "put-token",
+			"type":       tokenType,
+			"name":       audience,
+			"expiration": expiry,
+		},
+		Value: token,
+	}, nil
 }
 
 func (r *managementPeekReceiver) close() {

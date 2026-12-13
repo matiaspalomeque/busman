@@ -2,7 +2,7 @@
 
 | Symptom | Next action |
 |---|---|
-| Worker unavailable or protocol mismatch | Rebuild the sidecar with `bun run build-sidecar` for development, or reinstall a complete matching package. App and sidecar must both use protocol v2. |
+| Worker unavailable or protocol mismatch | Rebuild the sidecar with `bun run build-sidecar` for development, or reinstall a complete matching package. App and sidecar must both use protocol v3. |
 | Count warning beside an entity | Open its actions, inspect the refresh error/time, and refresh. Last known values stay visible while marked stale. |
 | Move dialog says the connection changed | Close and reopen Move from the intended connection/source. |
 | Stop failed or worker updates stopped | Keep the operation context, export history, and follow [operation recovery](operations.md). Do not assume cancellation removed nothing. |

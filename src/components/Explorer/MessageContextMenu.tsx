@@ -2,8 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { useScript } from "../../hooks/useScript";
-import { extractNamespace } from "../../utils/connection";
-import { exitCodeToStatus } from "../../utils/exitCode";
+import { executeSingleMessage } from "../../utils/executeOperation";
+import { SingleActionDetails, useScanBudget } from "./SingleActionDetails";
+import { getDisplayEntity } from "./toolbarActions";
+import { WriteConfirmation } from "./WriteConfirmation";
 import { isCanonicalSequenceNumber } from "../../utils/sequenceNumber";
 import {
   copyMessageId,
@@ -14,10 +16,8 @@ import {
   openMoveSingle,
 } from "./messageActions";
 import {
-  addSingleMessageActionMetadata,
   isDeadLetterMessage,
   messageOperationKey,
-  type MessageOperation,
 } from "../../utils/messageOperation";
 import { SessionStateModal, type SessionStateTarget } from "./SessionStateModal";
 
@@ -36,11 +36,6 @@ export function MessageContextMenu() {
     explorerSelection,
     isRunning,
     pendingMessageOperations,
-    addEventLogEntry,
-    updateEventLogEntry,
-    startMessageOperation,
-    finishMessageOperation,
-    removePeekedMessageByKey,
   } = useAppStore();
   const store = useAppStore.getState;
   const { runOperation } = useScript();
@@ -51,6 +46,8 @@ export function MessageContextMenu() {
     setMessageContextMenu(null);
   };
 
+  const [approved, setApproved] = useState(false);
+  const limit = useScanBudget(confirmAction ? conn?.id : undefined);
   const msg = messageContextMenu?.msg;
   const isDlq = msg ? isDeadLetterMessage(msg) : false;
 
@@ -79,10 +76,10 @@ export function MessageContextMenu() {
 
   if (!messageContextMenu || !msg) return null;
 
-  const MENU_W = 220;
-  const MENU_H = 300;
+  const MENU_W = confirmAction ? 320 : 220;
+  const MENU_H = confirmAction ? 420 : 300;
   const x = Math.min(messageContextMenu.x, window.innerWidth - MENU_W - 8);
-  const y = Math.min(messageContextMenu.y, window.innerHeight - MENU_H - 8);
+  const y = Math.max(8, Math.min(messageContextMenu.y, window.innerHeight - MENU_H - 8));
 
   const seqLabel = msg.sequenceNumber != null ? ` #${msg.sequenceNumber}` : "";
   const msgKey = messageOperationKey(msg);
@@ -112,67 +109,10 @@ export function MessageContextMenu() {
   }
 
   const handleConfirm = () => {
-    if (!conn || isRunning || isPending || !confirmAction || !isCanonicalSequenceNumber(msg.sequenceNumber) || !msgKey) return;
-
-    const action = confirmAction;
-    const targetMsg = msg;
-    const targetKey = msgKey;
-    const namespace = extractNamespace(conn.connectionString);
-    const runId = crypto.randomUUID();
-    const operation: MessageOperation = action === "delete" ? "DeleteMessage" : "ReplayMessage";
-    const entityLabel =
-      explorerSelection.kind === "queue"
-        ? explorerSelection.queueName
-        : explorerSelection.kind === "subscription"
-          ? `${explorerSelection.topicName}/${explorerSelection.subscriptionName}`
-          : "unknown";
-
-    addEventLogEntry({
-      id: runId,
-      time: new Date().toISOString(),
-      namespace,
-      entity: `${entityLabel}${seqLabel}`,
-      entityType: explorerSelection.kind === "subscription" ? "Subscription" : "Queue",
-      operation,
-      status: "running",
-    });
-    startMessageOperation(targetKey, {
-      runId,
-      operation,
-      startedAt: new Date().toISOString(),
-    });
-
+    if (!approved || !limit || conn?.readOnly || isRunning || isPending || !confirmAction || !isCanonicalSequenceNumber(msg.sequenceNumber)) return;
     close();
-
-    const params: Record<string, unknown> = {
-      action,
-      sequenceNumber: targetMsg.sequenceNumber,
-      isDlq: isDlq,
-      connectionId: conn.id,
-    };
-    addSingleMessageActionMetadata(params, targetMsg);
-    if (explorerSelection.kind === "queue") {
-      params.queueName = explorerSelection.queueName;
-      if (action === "replay") params.destQueue = explorerSelection.queueName;
-    } else if (explorerSelection.kind === "subscription") {
-      params.topicName = explorerSelection.topicName;
-      params.subscriptionName = explorerSelection.subscriptionName;
-      if (action === "replay") params.destTopic = explorerSelection.topicName;
-    }
-
-    void runOperation("single_message_action", params, { scope: "atomic", runId })
-      .then(({ exitCode, errorMessage, contextCurrent }) => {
-        updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-        if (exitCode === 0 && contextCurrent !== false) {
-          removePeekedMessageByKey(targetKey);
-        }
-      })
-      .catch((error) => {
-        updateEventLogEntry(runId, "error", String(error));
-      })
-      .finally(() => {
-        finishMessageOperation(targetKey, runId);
-      });
+    void executeSingleMessage(runOperation, msg, explorerSelection, confirmAction, limit)
+      .catch(error => store().setLastBrowseError(String(error)));
   };
 
   if (confirmAction) {
@@ -181,7 +121,7 @@ export function MessageContextMenu() {
       <div
         ref={menuRef}
         className="fixed z-[200] bg-white dark:bg-zinc-900 border border-zinc-200 dark:border-zinc-700 rounded-lg shadow-xl text-xs"
-        style={{ left: x, top: y, width: MENU_W }}
+        style={{ left: x, top: y, width: MENU_W, maxHeight: "calc(100vh - 16px)", overflow: "auto" }}
       >
         <div className="px-3 pt-3 pb-2">
           <p className={[
@@ -195,8 +135,10 @@ export function MessageContextMenu() {
           <p className="text-[11px] text-zinc-500 dark:text-zinc-400 leading-snug">
             {isDelete
               ? t("explorer.messageContext.deleteConfirmBody")
-              : t("explorer.messageContext.replayConfirmBody")}
+              : explorerSelection.kind === "subscription" ? null : t("explorer.messageContext.replayConfirmBody")}
           </p>
+          <SingleActionDetails selection={explorerSelection} message={msg} limit={limit} action={confirmAction} />
+          <WriteConfirmation connection={conn} target={getDisplayEntity(explorerSelection) ?? ""} onChange={setApproved} />
         </div>
         <div className="flex items-center justify-end gap-2 px-3 pb-3">
           <button
@@ -207,7 +149,7 @@ export function MessageContextMenu() {
           </button>
           <button
             onClick={handleConfirm}
-            disabled={isRunning || isPending}
+            disabled={!approved || !limit || isRunning || isPending}
             className={[
               "px-2.5 py-1 rounded text-white text-[11px] disabled:opacity-40 disabled:cursor-not-allowed",
               isDelete ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600",
@@ -239,7 +181,7 @@ export function MessageContextMenu() {
 
       <Divider />
 
-      <MenuItem label={t("explorer.messageContext.resend")} onClick={() => { close(); openResend(msg, store()); }} />
+      <MenuItem label={t("explorer.messageContext.resend")} disabled={conn?.readOnly} onClick={() => { close(); openResend(msg, store()); }} />
       {msg.sessionId != null && msg.sessionId.trim() !== "" && explorerSelection.kind !== "none" && (
         <MenuItem
           label={t("explorer.messageContext.manageSessionState")}
@@ -248,8 +190,8 @@ export function MessageContextMenu() {
       )}
       {isDlq && (
         <>
-          <MenuItem label={t("explorer.messageContext.move")} onClick={() => { close(); openMoveSingle(msg, store()); }} disabled={isPending} />
-          <MenuItem label={t("explorer.messageContext.replay")} onClick={() => setConfirmAction("replay")} disabled={isPending} />
+          <MenuItem label={t("explorer.messageContext.move")} onClick={() => { close(); openMoveSingle(msg, store()); }} disabled={isPending || conn?.readOnly} />
+          <MenuItem label={t(explorerSelection.kind === "subscription" ? "safety.topicReplay" : "explorer.messageContext.replay")} onClick={() => setConfirmAction("replay")} disabled={isPending || conn?.readOnly} />
 
           <Divider />
 
@@ -257,7 +199,7 @@ export function MessageContextMenu() {
             label={t("explorer.messageContext.delete")}
             onClick={() => setConfirmAction("delete")}
             danger
-            disabled={isPending}
+            disabled={isPending || conn?.readOnly}
           />
         </>
       )}

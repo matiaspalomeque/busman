@@ -6,6 +6,7 @@ import { useAppStore } from "../store/appStore";
 import { ConnectionSchema, ConnectionsConfigSchema, safeInvoke } from "../schemas/ipc";
 import type { Connection } from "../types";
 import { logHandledError } from "../utils/logging";
+import { clearSavedSearches } from "./useSavedSearches";
 
 export function useConnections() {
   const { setConnections, setActiveConnectionId } = useAppStore(useShallow((state) => ({
@@ -28,9 +29,17 @@ export function useConnections() {
     async (connection: Partial<Connection> & { name: string; connectionString: string }, originalConnectionString?: string) => {
       const payload: Connection = {
         id: "",
-        env: {},
+        authMode: "sas",
+        readOnly: false,
         ...connection,
+        env: { ...connection.env },
       };
+      // Keep user-defined tuning, but never carry over authentication overrides
+      // when a SAS profile is converted to Azure CLI.
+      if (payload.authMode === "azureCli") {
+        delete payload.env.SERVICE_BUS_CONNECTION_STRING;
+        delete payload.env.SERVICE_BUS_NAMESPACE;
+      }
       const config = await safeInvoke("save_connection", ConnectionsConfigSchema, {
         connection: payload,
       });
@@ -49,6 +58,7 @@ export function useConnections() {
       // Clean up per-connection localStorage keys to prevent stale data accumulation.
       try { localStorage.removeItem(`pins:${id}`); } catch {}
       try { localStorage.removeItem(`dlqThresholds:${id}`); } catch {}
+      clearSavedSearches(id);
       setConnections(config.connections);
     },
     [setConnections]

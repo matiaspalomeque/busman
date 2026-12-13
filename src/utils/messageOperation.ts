@@ -15,8 +15,14 @@ export function findMessageReplay(
   const runId = message.applicationProperties?.[REPLAY_RUN_ID_PROPERTY];
   const source = replaySourceKey(selection);
   if (typeof runId !== "string" || !source || !connectionId) return undefined;
-  return entries.find((entry) => entry.id === runId && entry.operation === "ReplayMessage" && entry.status === "success"
-    && entry.scope?.connectionId === connectionId && entry.scope.replaySource === source);
+  return entries.find((entry) => {
+    if (entry.id !== runId || entry.scope?.connectionId !== connectionId || entry.scope.replaySource !== source) return false;
+    if (entry.operation === "ReplayMessage") return entry.status === "success";
+    // A stopped or partial recovery may already have sent messages. A return
+    // is a separate observation, never a reason to change its terminal status.
+    return entry.operation === "Recovery" && isStandardDlqMessage(message)
+      && (entry.status === "success" || entry.status === "unknown" || (entry.outcome?.counts.sent ?? 0) > 0);
+  });
 }
 
 export type MessageOperation = Extract<
@@ -38,13 +44,18 @@ export function isDeadLetterMessage(
   return msg._source.toLowerCase().startsWith("dead letter");
 }
 
-export function addSingleMessageActionMetadata(
-  params: Record<string, unknown>,
-  msg: Pick<PeekedMessage, "messageId" | "sessionId" | "state" | "sourceSubQueue" | "_source">,
-): void {
-  if (msg.messageId != null) params.messageId = msg.messageId;
-  if (msg.sessionId != null) params.sessionId = msg.sessionId;
-  if (msg.state != null) params.state = msg.state;
-  if (msg.sourceSubQueue != null) params.sourceSubQueue = msg.sourceSubQueue;
-  params.source = msg._source;
+export function isStandardDlqMessage(message: PeekedMessage): boolean {
+  return isDeadLetterMessage(message)
+    && message.sourceSubQueue !== "transferDeadLetter"
+    && !message._source.toLowerCase().startsWith("transfer");
+}
+
+export function singleMessageMetadata(message: PeekedMessage) {
+  return {
+    source: message._source,
+    ...(message.messageId != null && { messageId: message.messageId }),
+    ...(message.sessionId != null && { sessionId: message.sessionId }),
+    ...(message.state != null && { state: message.state }),
+    ...(message.sourceSubQueue != null && { sourceSubQueue: message.sourceSubQueue }),
+  };
 }

@@ -5,6 +5,7 @@ import { useAppStore } from "../../store/appStore";
 import type { Connection, PeekedMessage } from "../../types";
 import { messageOperationKey } from "../../utils/messageOperation";
 import { MessageGrid } from "./MessageGrid";
+import { ConnectionSelector } from "./ConnectionSelector";
 import { AtomicOperationBanner, OperationStatusTray } from "./OperationStatus";
 import { invoke } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
@@ -49,6 +50,42 @@ describe("MessageGrid", () => {
     store.setExplorerQueue("q1");
   });
 
+  it("filters saved profiles by environment and activates only the requested connection", async () => {
+    const connections = [
+      { ...CONN, environment: "dev" },
+      { ...CONN, id: "second", name: "Live", environment: "prod", readOnly: true },
+    ];
+    useAppStore.setState(useAppStore.getInitialState());
+    useAppStore.getState().setConnections(connections);
+    vi.mocked(invoke).mockClear();
+    render(<MessageGrid />);
+
+    expect(screen.getByRole("heading", { name: "Select a connection" })).toBeTruthy();
+    fireEvent.change(screen.getByRole("textbox", { name: /Search connections/ }), { target: { value: "PROD" } });
+    expect(screen.queryByText("Test")).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+
+    vi.mocked(invoke).mockResolvedValueOnce({ connections, activeConnectionId: "second" });
+    fireEvent.click(screen.getByRole("button", { name: /Live/ }));
+    await waitFor(() => expect(useAppStore.getState().activeConnectionId).toBe("second"));
+    expect(invoke).toHaveBeenCalledWith("set_active_connection", { id: "second" });
+  });
+
+  it("clears the connection search before Escape closes the picker and restores focus", () => {
+    render(<ConnectionSelector />);
+    const trigger = screen.getByRole("button", { name: "Test" });
+    fireEvent.click(trigger);
+    const search = screen.getByRole("textbox", { name: /Search connections/ });
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: "missing" } });
+    expect(screen.queryByRole("menuitem")).toBeNull();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.getByRole("menuitem", { name: "Test" })).toBeTruthy();
+    fireEvent.keyDown(search, { key: "Escape" });
+    expect(screen.queryByRole("menu")).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   it("shows an empty browse result without relying on a persisted filename", () => {
     const store = useAppStore.getState();
     expect(store.hasBrowsed).toBe(false);
@@ -88,6 +125,58 @@ describe("MessageGrid", () => {
     const args = vi.mocked(invoke).mock.lastCall?.[1] as { content: string };
     expect(JSON.parse(args.content)).toMatchObject([{ messageId: json.messageId, body: { id: -0 } }, { body: "plain text" }]);
     expect(args.content).not.toContain("bodyIsJson");
+  });
+
+  it("reuses named searches in this profile, restores column filters and exports all matching pages", async () => {
+    const store = useAppStore.getState();
+    const rows = Array.from({ length: 30 }, (_, i) => ({
+      ...message(String(i + 1), "Normal Queue: q1"), applicationProperties: { team: i < 28 ? "blue" : "red" },
+    }));
+    store.setPeekResults(rows);
+    store.setGridPageSize(25);
+    store.setGridPage(2);
+    render(<MessageGrid />);
+    const button = (name: string | RegExp) => screen.getByRole("button", { name });
+    const change = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+    fireEvent.click(button("Advanced filters"));
+    change("Message Id", "msg-");
+    fireEvent.click(button("+ Add condition"));
+    change("Property name", "team");
+    change("Value", "blue");
+    fireEvent.click(screen.getByText("Saved searches", { selector: "summary" }));
+    change("Search name", "Blue team");
+    fireEvent.click(button("Save search"));
+    fireEvent.click(button("Apply filters"));
+    expect(useAppStore.getState().gridPage).toBe(1);
+    expect(screen.getByDisplayValue("msg-")).toBeTruthy();
+    expect(screen.queryByText("msg-26")).toBeNull();
+    vi.mocked(save).mockResolvedValueOnce("orders-filtered.json");
+    fireEvent.click(button("Export matches (28)"));
+    await waitFor(() => expect(invoke).toHaveBeenCalledWith("write_json_file", {
+      path: "orders-filtered.json", content: expect.stringContaining("msg-28"),
+    }));
+    const args = vi.mocked(invoke).mock.lastCall?.[1] as { content: string };
+    expect(JSON.parse(args.content)).toHaveLength(28);
+    expect(args.content).not.toContain("msg-29");
+    expect(button("Export JSON")).toBeTruthy();
+
+    act(() => { store.setExplorerQueue("another"); store.setPeekResults(rows); });
+    fireEvent.click(button("Advanced filters"));
+    fireEvent.click(screen.getByText("Saved searches", { selector: "summary" }));
+    change("Saved searches", "Blue team");
+    fireEvent.click(button("Apply filters"));
+    expect(button("Export matches (28)")).toBeTruthy();
+    act(() => {
+      store.setConnections([CONN, { ...CONN, id: "other" }]);
+      store.setActiveConnectionId("other");
+      store.setExplorerQueue("q1");
+      store.setPeekResults(rows);
+    });
+    fireEvent.click(button("Advanced filters"));
+    expect(screen.queryByRole("option", { name: "Blue team" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    localStorage.removeItem("busman.investigations.v1.grid." + CONN.id);
   });
 
   it("keeps the grid visible and renders pending message rows as loading rows", () => {

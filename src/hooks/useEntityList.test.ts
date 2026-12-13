@@ -204,6 +204,30 @@ describe("useEntityList entity count batching", () => {
     expect(mockSafeInvoke).toHaveBeenCalledTimes(2);
   });
 
+  it("commits 500 rows twice and preserves newer reads and partial topic pages", async () => {
+    const queues = Array.from({ length: 500 }, (_, i) => "queue-" + i);
+    const store = useAppStore.getState();
+    const keys = [...queues.map(name => `queue:${name}`), "subscription:billing\0a", "subscription:billing\0b"];
+    store.setCountRefresh("subscription:billing\0b", { requestId: 1, updatedAt: "old" });
+    let commits = 0;
+    const stop = useAppStore.subscribe(() => commits++);
+    store.beginCountRefresh(2, keys);
+    store.setCountRefresh("queue:queue-1", { requestId: 3 });
+    store.finishCountRefresh(2, keys, {
+      queues: queues.map(name => ({ name, active: 10, dlq: 12 })),
+      subscriptions: [{ topic: "billing", subscription: "a", active: 2, dlq: 0 }],
+      errors: [{ kind: "topic", name: "billing", error: "page 2 failed" }],
+    });
+    stop();
+    expect(commits).toBe(3); // Two batch writes plus the independent row request.
+    const state = useAppStore.getState();
+    expect(Object.keys(state.queueCounts)).toHaveLength(499);
+    expect(state.queueCounts["queue-1"]).toBeUndefined();
+    expect(state.countRefresh["subscription:billing\0a"].error).toBeUndefined();
+    expect(state.countRefresh["subscription:billing\0b"]).toMatchObject({ updatedAt: "old", error: "page 2 failed" });
+    expect(state.entityCountsLoading).toBe(0);
+  });
+
   it("skips overlapping full count refreshes", async () => {
     mockSafeInvoke.mockResolvedValueOnce({ queues: [], topics: {} });
     const { result } = renderHook(() => useEntityList());

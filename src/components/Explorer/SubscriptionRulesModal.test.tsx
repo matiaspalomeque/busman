@@ -54,6 +54,44 @@ describe("SubscriptionRulesModal", () => {
     expect(screen.getByText("Existing rule names are read-only in v1.")).toBeTruthy();
   });
 
+  it("keeps rule inspection and refresh available on a read-only profile", async () => {
+    useAppStore.getState().setConnections([{ ...CONN, readOnly: true }]);
+    useAppStore.getState().setExplorerSubscription("billing", "processor");
+    mockSafeInvoke.mockResolvedValue({
+      rules: [{ name: "filter-a", filter: { kind: "sql", expression: "1 = 1" }, action: null }],
+    });
+    render(<SubscriptionRulesModal />);
+    const expression = await screen.findByDisplayValue("1 = 1");
+    expect(expression.matches(":disabled")).toBe(true);
+    for (const name of ["New Rule", "Delete Rule", "Save Rule"]) {
+      expect(screen.getByRole<HTMLButtonElement>("button", { name }).disabled).toBe(true);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    await screen.findByDisplayValue("filter-a");
+    expect(mockSafeInvoke).toHaveBeenCalledTimes(2);
+    expect(mockInvoke).not.toHaveBeenCalled();
+  });
+
+  it("requires a fresh production approval when selecting a different rule", async () => {
+    useAppStore.getState().setConnections([{ ...CONN, environment: "prod" }]);
+    useAppStore.getState().setExplorerSubscription("billing", "processor");
+    mockSafeInvoke.mockResolvedValue({
+      rules: ["filter-a", "filter-b"].map((name) => ({ name, filter: { kind: "true" }, action: null })),
+    });
+    render(<SubscriptionRulesModal />);
+    await screen.findByDisplayValue("filter-a");
+    const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save Rule" });
+    const remove = screen.getByRole<HTMLButtonElement>("button", { name: "Delete Rule" });
+    expect(save.disabled).toBe(true);
+    expect(remove.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value: "billing/processor" } });
+    expect(save.disabled).toBe(false);
+    expect(remove.disabled).toBe(false);
+    fireEvent.click(screen.getByRole("button", { name: /filter-b/ }));
+    expect(save.disabled).toBe(true);
+    expect(remove.disabled).toBe(true);
+  });
+
   it("creates a new SQL rule", async () => {
     mockSafeInvoke
       .mockResolvedValueOnce({

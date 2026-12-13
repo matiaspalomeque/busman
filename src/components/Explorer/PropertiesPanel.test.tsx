@@ -6,6 +6,7 @@ import { useAppStore } from "../../store/appStore";
 import { PropertiesPanel } from "./PropertiesPanel";
 import type { PeekedMessage } from "../../types";
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(77) }));
 const runOperation = vi.hoisted(() => vi.fn());
 vi.mock("../../hooks/useScript", () => ({ useScript: () => ({ runOperation, isRunning: false }) }));
 
@@ -72,13 +73,34 @@ describe("direct resend", () => {
     render(<PropertiesPanel />);
   }
 
-  it("starts replay with one click and removes the original only after success", async () => {
+  it("copies active messages without consuming or inheriting the automatic replay marker", async () => {
+    setup(true);
+    const store = useAppStore.getState();
+    const active = { ...message, _source: "Subscription: events/processor", sourceSubQueue: "active" as const,
+      applicationProperties: { BusmanReplayRunId: "previous", order: 12 } };
+    act(() => { store.setPeekResults([active]); store.setSelectedMessage(active); });
+    fireEvent.click(screen.getByRole("button", { name: "Send a copy" }));
+    expect(useAppStore.getState().sendDraft?.applicationProperties).toEqual({ order: 12 });
+    expect(active.applicationProperties.BusmanReplayRunId).toBe("previous");
+    expect(useAppStore.getState().peekMessages).toHaveLength(1);
+    expect(runOperation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Resend and remove original" }));
+    expect(await screen.findByText(/up to 77 messages/)).toBeTruthy();
+    expect(screen.getByText(/Topic · events/)).toBeTruthy();
+    expect(screen.getByText(/other matching subscriptions/)).toBeTruthy();
+    expect(runOperation).not.toHaveBeenCalled();
+  });
+
+  it("previews the impact before replay and removes the original only after success", async () => {
     let finish!: (result: { exitCode: number }) => void;
     runOperation.mockReturnValue(new Promise((resolve) => { finish = resolve; }));
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Resend this message" }));
+    expect(runOperation).not.toHaveBeenCalled();
+    await screen.findByText(/up to 77 messages/);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(runOperation).toHaveBeenCalledWith("single_message_action", expect.objectContaining({
-      action: "replay", connectionId: "test", queueName: "orders", destQueue: "orders", isDlq: true,
+      action: "replay", scanBudget: 77, connectionId: "test", queueName: "orders", destQueue: "orders", isDlq: true,
       sequenceNumber: "9007199254740993", messageId: "order-1", sessionId: "session-1", sourceSubQueue: "deadLetter",
     }), expect.objectContaining({ scope: "atomic" }));
     expect(useAppStore.getState().isSendModalOpen).toBe(false);
@@ -97,6 +119,9 @@ describe("direct resend", () => {
     runOperation.mockResolvedValue({ exitCode: 0 });
     setup(true);
     fireEvent.click(screen.getByRole("button", { name: "Resend this message" }));
+    expect(runOperation).not.toHaveBeenCalled();
+    await screen.findByText(/up to 77 messages/);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(useAppStore.getState().selectedMessage).toBeNull());
     expect(runOperation).toHaveBeenCalledWith("single_message_action", expect.objectContaining({
       topicName: "events", subscriptionName: "processor", destTopic: "events", isDlq: true,
@@ -107,6 +132,9 @@ describe("direct resend", () => {
     runOperation.mockResolvedValue({ exitCode, errorMessage: "Source settlement could not be confirmed" });
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Resend this message" }));
+    expect(runOperation).not.toHaveBeenCalled();
+    await screen.findByText(/up to 77 messages/);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect((await screen.findByRole("alert")).textContent).toContain("Source settlement could not be confirmed");
     expect(useAppStore.getState().peekMessages).toHaveLength(1);
     expect(useAppStore.getState().selectedMessage).not.toBeNull();
@@ -116,6 +144,9 @@ describe("direct resend", () => {
     runOperation.mockResolvedValue({ exitCode: 0, contextCurrent: false });
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Resend this message" }));
+    expect(runOperation).not.toHaveBeenCalled();
+    await screen.findByText(/up to 77 messages/);
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(Object.keys(useAppStore.getState().pendingMessageOperations)).toHaveLength(0));
     expect(useAppStore.getState().peekMessages).toHaveLength(1);
   });

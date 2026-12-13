@@ -1,6 +1,6 @@
 use crate::crypto::{self, DATA_KEY_LENGTH};
 use crate::error::BusmanError;
-use crate::models::{Connection, ConnectionsConfig};
+use crate::models::{AuthMode, Connection, ConnectionsConfig};
 use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -132,6 +132,10 @@ struct PersistedConnection {
     id: String,
     name: String,
     endpoint: String,
+    #[serde(rename = "authMode")]
+    auth_mode: AuthMode,
+    #[serde(rename = "readOnly")]
+    read_only: bool,
     #[serde(skip_serializing_if = "Option::is_none", rename = "credentialRef")]
     credential_ref: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -158,6 +162,10 @@ struct DiskConnectionsConfig {
 struct DiskConnection {
     id: String,
     name: String,
+    #[serde(default, rename = "authMode")]
+    auth_mode: AuthMode,
+    #[serde(default, rename = "readOnly")]
+    read_only: bool,
     #[serde(default, rename = "credentialRef")]
     credential_ref: Option<String>,
     #[serde(default)]
@@ -453,6 +461,8 @@ fn public_config_from_disk(disk: &DiskConnectionsConfig) -> Result<ConnectionsCo
             id: connection.id.clone(),
             name: connection.name.clone(),
             connection_string: endpoint,
+            auth_mode: connection.auth_mode,
+            read_only: connection.read_only,
             env: HashMap::new(),
             environment: connection.environment.clone(),
             environment_color: connection.environment_color.clone(),
@@ -557,6 +567,8 @@ fn hydrate_legacy_config(
             id: connection.id.clone(),
             name: connection.name.clone(),
             connection_string: payload.connection_string,
+            auth_mode: connection.auth_mode,
+            read_only: connection.read_only,
             env: payload.env,
             environment: connection.environment.clone(),
             environment_color: connection.environment_color.clone(),
@@ -649,6 +661,8 @@ fn hydrate_encrypted_config(
             id: connection.id,
             name: connection.name,
             connection_string: payload.connection_string,
+            auth_mode: connection.auth_mode,
+            read_only: connection.read_only,
             env: payload.env,
             environment: connection.environment,
             environment_color: connection.environment_color,
@@ -916,6 +930,8 @@ fn connection_from_payload(
         id: metadata.id.clone(),
         name: metadata.name.clone(),
         connection_string: payload.connection_string,
+        auth_mode: metadata.auth_mode,
+        read_only: metadata.read_only,
         env: payload.env,
         environment: metadata.environment.clone(),
         environment_color: metadata.environment_color.clone(),
@@ -988,6 +1004,8 @@ fn persisted_config_from_disk(
             id: connection.id,
             name: connection.name,
             endpoint: connection.endpoint,
+            auth_mode: connection.auth_mode,
+            read_only: connection.read_only,
             credential_ref: connection.credential_ref,
             environment: connection.environment,
             environment_color: connection.environment_color,
@@ -1239,6 +1257,9 @@ fn persisted_config(
             ));
         }
 
+        if connection.auth_mode == AuthMode::AzureCli {
+            azure_namespace(&connection.connection_string)?;
+        }
         credentials.insert(
             connection.id.clone(),
             CredentialPayload::from_connection(connection),
@@ -1247,6 +1268,8 @@ fn persisted_config(
             id: connection.id.clone(),
             name: connection.name.clone(),
             endpoint: public_endpoint(&connection.connection_string),
+            auth_mode: connection.auth_mode,
+            read_only: connection.read_only,
             credential_ref: None,
             environment: connection.environment.clone(),
             environment_color: connection.environment_color.clone(),
@@ -1655,21 +1678,74 @@ fn sync_parent_dir(path: &Path) {
     }
 }
 
-/// Resolves the environment variables for a saved connection.
-/// Builds a HashMap with `SERVICE_BUS_CONNECTION_STRING` set to the connection's
-/// stored credential, merged with any user-defined custom env vars.
-/// This keeps connection strings on the Rust side — the frontend only sends an ID.
+/// The caller supplies only the profile ID. Read credentials and the write
+/// policy from the same saved profile before starting a broker operation.
 pub fn resolve_connection_env(
     app: &tauri::AppHandle,
     connection_id: &str,
 ) -> Result<HashMap<String, String>, String> {
-    let conn = load_connection(app, connection_id)?;
-    let mut env = conn.env.clone();
-    env.insert(
-        "SERVICE_BUS_CONNECTION_STRING".to_string(),
-        conn.connection_string.clone(),
-    );
+    profile_env(load_connection(app, connection_id)?, false)
+}
+
+pub fn resolve_writable_connection_env(
+    app: &tauri::AppHandle,
+    connection_id: &str,
+) -> Result<HashMap<String, String>, String> {
+    profile_env(load_connection(app, connection_id)?, true)
+}
+
+fn profile_env(conn: Connection, write: bool) -> Result<HashMap<String, String>, String> {
+    if write && conn.read_only {
+        return Err(BusmanError::Validation("This connection is read-only".to_string()).into());
+    }
+    worker_env(conn.auth_mode, &conn.connection_string, conn.env)
+}
+
+pub(crate) fn worker_env(
+    auth_mode: AuthMode,
+    connection_string: &str,
+    mut env: HashMap<String, String>,
+) -> Result<HashMap<String, String>, String> {
+    // Custom settings from imported profiles cannot override authentication.
+    env.remove("SERVICE_BUS_NAMESPACE");
+    env.remove("SERVICE_BUS_CONNECTION_STRING");
+    match auth_mode {
+        AuthMode::Sas => {
+            env.insert(
+                "SERVICE_BUS_CONNECTION_STRING".into(),
+                connection_string.into(),
+            );
+        }
+        AuthMode::AzureCli => {
+            env.insert(
+                "SERVICE_BUS_NAMESPACE".into(),
+                azure_namespace(connection_string)?,
+            );
+        }
+    }
     Ok(env)
+}
+
+fn azure_namespace(connection_string: &str) -> Result<String, String> {
+    // A CLI profile contains only a public Azure namespace. Reject credentials,
+    // alternate hosts, ports, paths and user information before passing it on.
+    let endpoint = connection_string.trim().to_ascii_lowercase();
+    let invalid = || "Invalid public Azure Service Bus namespace".to_string();
+    let host = endpoint
+        .strip_prefix("endpoint=sb://")
+        .and_then(|endpoint| endpoint.strip_suffix("/;"))
+        .ok_or_else(invalid)?;
+    let name = host
+        .strip_suffix(".servicebus.windows.net")
+        .ok_or_else(invalid)?;
+    if !(6..=50).contains(&name.len())
+        || !name.as_bytes()[0].is_ascii_alphabetic()
+        || name.ends_with('-')
+        || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
+        return Err(invalid());
+    }
+    Ok(host.to_string())
 }
 
 #[cfg(test)]
@@ -1796,6 +1872,8 @@ mod tests {
             id: id.to_string(),
             name: name.to_string(),
             connection_string: secret.to_string(),
+            auth_mode: AuthMode::Sas,
+            read_only: false,
             env: HashMap::from([("API_TOKEN".to_string(), format!("{secret}-env"))]),
             environment: Some("dev".to_string()),
             environment_color: Some("#123456".to_string()),
@@ -1806,6 +1884,93 @@ mod tests {
         ConnectionsConfig {
             active_connection_id: connections.first().map(|connection| connection.id.clone()),
             connections,
+        }
+    }
+
+    #[test]
+    fn legacy_profiles_default_to_writable_sas_and_custom_settings_cannot_override_auth() {
+        let mut profile: Connection = serde_json::from_value(serde_json::json!({
+            "id": "old", "name": "Legacy",
+            "connectionString": "Endpoint=sb://example/;SharedAccessKey=fixture",
+            "env": {
+                "SERVICE_BUS_CONNECTION_STRING": "other",
+                "SERVICE_BUS_NAMESPACE": "another.servicebus.windows.net",
+                "MAX_WAIT_TIME_IN_MS": "7000"
+            }
+        }))
+        .unwrap();
+        assert_eq!(profile.auth_mode, AuthMode::Sas);
+        let env = profile_env(profile.clone(), true).unwrap();
+        assert_eq!(
+            env["SERVICE_BUS_CONNECTION_STRING"],
+            profile.connection_string
+        );
+        assert_eq!(env["MAX_WAIT_TIME_IN_MS"], "7000");
+        assert!(!env.contains_key("SERVICE_BUS_NAMESPACE"));
+        profile.read_only = true;
+        assert!(profile_env(profile.clone(), false).is_ok());
+        assert!(profile_env(profile, true)
+            .unwrap_err()
+            .contains("read-only"));
+    }
+
+    #[test]
+    fn azure_cli_profile_preserves_read_only_across_public_and_private_loads() {
+        let (dir, path) = reset_test_dir("azure-cli-profile");
+        let credentials = FakeCredentialStore::default();
+        let endpoint = "Endpoint=sb://Example.servicebus.windows.net/;";
+        let mut profile = connection("entra", "Production", endpoint);
+        profile.auth_mode = AuthMode::AzureCli;
+        profile.read_only = true;
+        profile.env = HashMap::from([
+            ("SERVICE_BUS_CONNECTION_STRING".into(), "stale".into()),
+            ("SINGLE_MSG_SCAN_BUDGET".into(), "150".into()),
+        ]);
+        save_to_path_with_store(&path, &config(vec![profile]), &credentials).unwrap();
+        let public = load_public_from_path(&path).unwrap();
+        let metadata = serde_json::to_value(&public.connections[0]).unwrap();
+        assert_eq!(metadata["authMode"], "azureCli");
+        assert_eq!(metadata["readOnly"], true);
+        assert_eq!(metadata["connectionString"], endpoint);
+        assert!(public.connections[0].env.is_empty());
+
+        let selected = load_connection_from_path_with_store_and_fs_and_cache(
+            &path,
+            "entra",
+            &credentials,
+            &OsConfigFilesystem,
+            None,
+        )
+        .unwrap();
+        let env = profile_env(selected.clone(), false).unwrap();
+        assert_eq!(
+            env["SERVICE_BUS_NAMESPACE"],
+            "example.servicebus.windows.net"
+        );
+        assert_eq!(env["SINGLE_MSG_SCAN_BUDGET"], "150");
+        assert!(!env.contains_key("SERVICE_BUS_CONNECTION_STRING"));
+        assert!(profile_env(selected, true)
+            .unwrap_err()
+            .contains("read-only"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn azure_cli_rejects_secrets_and_non_azure_destinations_on_save_and_test() {
+        for endpoint in [
+            "Endpoint=sb://example.servicebus.windows.net/;SharedAccessKey=secret",
+            "Endpoint=sb://example.servicebus.windows.net.invalid/;",
+            "Endpoint=sb://bad@orders.servicebus.windows.net/;",
+            "Endpoint=sb://orders.servicebus.windows.net:123/;",
+            "Endpoint=sb://orders.servicebus.windows.net/path/;",
+            "Endpoint=sb://.servicebus.windows.net/;",
+        ] {
+            let mut profile = connection("entra", "Production", endpoint);
+            profile.auth_mode = AuthMode::AzureCli;
+            let key = crypto::generate_data_key();
+            assert!(persisted_config(&config(vec![profile]), Some(&key)).is_err());
+            let err = worker_env(AuthMode::AzureCli, endpoint, HashMap::new()).unwrap_err();
+            assert!(!err.contains("secret"));
         }
     }
 
@@ -2359,7 +2524,15 @@ mod tests {
             "Exported",
             "Endpoint=sb://example/;SharedAccessKey=export-secret",
         );
-        save_to_path_with_store(&path, &config(vec![expected.clone()]), &credentials).unwrap();
+        let mut azure = connection(
+            "conn-2",
+            "Entra",
+            "Endpoint=sb://orders.servicebus.windows.net/;",
+        );
+        azure.auth_mode = AuthMode::AzureCli;
+        azure.read_only = true;
+        save_to_path_with_store(&path, &config(vec![expected.clone(), azure]), &credentials)
+            .unwrap();
         let hydrated = load_from_path_with_store(&path, &credentials).unwrap();
 
         let plaintext = serde_json::to_vec(&hydrated.connections).unwrap();
@@ -2371,6 +2544,8 @@ mod tests {
         assert_eq!(imported[0].env, expected.env);
         assert_eq!(imported[0].environment, expected.environment);
         assert_eq!(imported[0].environment_color, expected.environment_color);
+        assert_eq!(imported[1].auth_mode, AuthMode::AzureCli);
+        assert!(imported[1].read_only);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

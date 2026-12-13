@@ -6,19 +6,19 @@ export default {
     extend: {
       colors: {
         azure: {
-          light: "#faf9f8",
-          dark: "#1b1a19",
-          secondary: "#323130",
-          primary: "#0ea5e9",
+          light: "#f7f8fa",
+          dark: "#191b21",
+          secondary: "#374151",
+          primary: "#1972c7",
           50: "#f0f9ff",
           100: "#e0f2fe",
           200: "#bae6fd",
           300: "#7dd3fc",
           400: "#38bdf8",
-          500: "#0ea5e9",
-          600: "#0284c7",
-          700: "#0369a1",
-          800: "#075985",
+          500: "#1972c7",
+          600: "#166bc1",
+          700: "#135fb1",
+          800: "#124e94",
           900: "#0c4a6e",
         },
         success: {

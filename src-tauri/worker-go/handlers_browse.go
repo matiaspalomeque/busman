@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"strconv"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus"
 )
@@ -17,6 +19,10 @@ type peekMessageReceiver interface {
 }
 
 func peekedMessageRecord(msg *azservicebus.ReceivedMessage, source, sourceLabel string) map[string]any {
+	body, encoding := string(msg.Body), "utf8"
+	if !utf8.Valid(msg.Body) {
+		body, encoding = base64.StdEncoding.EncodeToString(msg.Body), "base64"
+	}
 	subQueue := "active"
 	if source == "dlq" {
 		subQueue = "deadLetter"
@@ -29,8 +35,9 @@ func peekedMessageRecord(msg *azservicebus.ReceivedMessage, source, sourceLabel 
 		"deliveryCount":              msg.DeliveryCount,
 		"lockedUntilUtc":             derefTime(msg.LockedUntil),
 		"sourceSubQueue":             subQueue,
-		"body":                       string(msg.Body),
-		"bodyIsJson":                 json.Valid(msg.Body),
+		"body":                       body,
+		"bodyEncoding":               encoding,
+		"bodyIsJson":                 encoding == "utf8" && json.Valid(msg.Body),
 		"subject":                    derefString(msg.Subject),
 		"contentType":                derefString(msg.ContentType),
 		"correlationId":              derefString(msg.CorrelationID),
@@ -176,7 +183,7 @@ func handlePeekMessages(requestCtx context.Context, raw json.RawMessage) (any, e
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -272,7 +279,7 @@ func handlePeekMessages(requestCtx context.Context, raw json.RawMessage) (any, e
 
 	maxWaitMs := parseIntOrDefault(p.Env["MAX_WAIT_TIME_IN_MS"], 60000)
 	startedAt := time.Now()
-	client, err := azservicebus.NewClientFromConnectionString(cs, nil)
+	client, err := cs.newClient()
 	if err != nil {
 		return nil, fmt.Errorf("service bus client error: %w", err)
 	}
@@ -302,7 +309,7 @@ func handlePeekMessages(requestCtx context.Context, raw json.RawMessage) (any, e
 			requestCtx, receiver, count, startSeqNum, maxWaitMs, source, sourceLabel, onProgress,
 		)
 		if activePath != "" && isSessionRequiredForBrowse(err) {
-			peeker := &managementPeekReceiver{connectionString: cs, entityPath: activePath}
+			peeker := &managementPeekReceiver{connection: cs, entityPath: activePath}
 			defer peeker.close()
 			nextPage, canAdvanceCursor, err = page.readSource(
 				requestCtx, peeker, count, startSeqNum, maxWaitMs, source, sourceLabel, onProgress,

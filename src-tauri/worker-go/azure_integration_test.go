@@ -636,7 +636,13 @@ func (f *azureIntegrationFixture) sendViaWorker(t *testing.T, entity, messageID,
 	if sessionID != "" {
 		message["sessionId"] = sessionID
 	}
+	kind := "queue"
+	if _, topic := f.topics[entity]; topic {
+		kind = "topic"
+	}
 	result := f.mustCallWorker(t, "sendMessage", map[string]any{
+		"entityKind": kind,
+		"runId":      messageID,
 		"entityName": entity,
 		"env":        f.workerEnv(),
 		"message":    message,

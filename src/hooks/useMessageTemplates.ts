@@ -5,6 +5,7 @@ export interface MessageTemplate {
   name: string;
   createdAt: string;
   body: string;
+  bodyEncoding?: "utf8" | "base64";
   contentType?: string;
   subject?: string;
   correlationId?: string;
@@ -37,6 +38,7 @@ export function useMessageTemplates() {
       name: string,
       draft: {
         body: string;
+        bodyEncoding?: "utf8" | "base64";
         contentType?: string;
         subject?: string;
         correlationId?: string;
@@ -49,6 +51,7 @@ export function useMessageTemplates() {
         name: name.trim(),
         createdAt: new Date().toISOString(),
         body: draft.body,
+        bodyEncoding: draft.bodyEncoding,
         contentType: draft.contentType || undefined,
         subject: draft.subject || undefined,
         correlationId: draft.correlationId || undefined,

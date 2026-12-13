@@ -2,6 +2,12 @@ name: Verify
 
 on:
   workflow_call:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
 
 jobs:
   verify:
@@ -15,7 +21,7 @@ jobs:
 
       - uses: actions/setup-go@v6
         with:
-          go-version: "1.26.11"
+          go-version: "1.26.12"
           cache-dependency-path: src-tauri/worker-go/go.sum
 
       - uses: dtolnay/rust-toolchain@stable

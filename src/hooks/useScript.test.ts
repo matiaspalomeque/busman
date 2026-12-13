@@ -174,6 +174,22 @@ describe("useScript", () => {
     expect(Object.keys(useAppStore.getState().activeOperationRuns)).toHaveLength(0);
   });
 
+  it("closes a lost send as unknown even if heartbeats continue without a terminal result", async () => {
+    vi.useFakeTimers();
+    const { result } = renderHook(() => useScript());
+    mockInvoke.mockImplementationOnce(() => new Promise(() => {}));
+    let pending!: Promise<OpResult>;
+    await act(async () => { pending = result.current.runOperation("send_message",
+      { connectionId: "conn", deadlineUnixMs: Date.now() + 60_000 }, { scope: "atomic", runId: RUN_ID }); });
+    await act(async () => {
+      vi.advanceTimersByTime(59_000);
+      emit(`script-progress:${RUN_ID}`, { heartbeat: true, elapsedMs: 59_000 });
+      vi.advanceTimersByTime(16_000);
+    });
+    expect((await pending).exitCode).toBe(-2);
+    expect(useAppStore.getState().activeOperationRuns).toEqual({});
+  });
+
   it("requires review of a prior unknown outcome before another operation", async () => {
     useAppStore.getState().addEventLogEntry({ id: "unknown", time: new Date().toISOString(), namespace: "demo", entity: "orders", entityType: "Queue", operation: "Move", status: "unknown", scope: { connectionId: "conn-1", mode: "dlq", destination: "dest" } });
     const { result } = renderHook(() => useScript());

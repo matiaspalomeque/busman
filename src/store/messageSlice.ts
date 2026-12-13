@@ -2,14 +2,23 @@ import type { StateCreator } from "zustand";
 import type { AppState } from "./appStore";
 import type { PeekedMessage, PeekSource } from "../types";
 import { computeMaxSeqNums } from "./peekCursors";
-import { compareSequenceNumbers } from "../utils/sequenceNumber";
-import { findMessageReplay } from "../utils/messageOperation";
+import { compareSequenceNumbers, isCanonicalSequenceNumber } from "../utils/sequenceNumber";
+import { findMessageReplay, isStandardDlqMessage, messageOperationKey } from "../utils/messageOperation";
+import { MAX_RECOVERY_MESSAGES } from "../utils/recoveryCampaign";
 
 // Called only with observed browse results; absence never proves processing succeeded.
 export function observeReplayReturns(state: Pick<AppState, "eventLog" | "activeConnectionId" | "explorerSelection">, messages: PeekedMessage[]) {
+  const seenByRun = new Map<string, Set<string>>();
   for (const message of messages) {
     const entry = findMessageReplay(state.eventLog, state.activeConnectionId, state.explorerSelection, message);
-    if (entry && !entry.replayReturn && message.sequenceNumber != null) {
+    if (!entry || !isCanonicalSequenceNumber(message.sequenceNumber)) continue;
+    if (entry.operation === "Recovery") {
+      const seen = seenByRun.get(entry.id) ?? new Set(entry.replayReturns?.map((item) => item.sequenceNumber));
+      seenByRun.set(entry.id, seen);
+      if (seen.has(message.sequenceNumber) || seen.size >= MAX_RECOVERY_MESSAGES) continue;
+      seen.add(message.sequenceNumber);
+      (entry.replayReturns ??= []).push({ observedAt: new Date().toISOString(), sequenceNumber: message.sequenceNumber });
+    } else if (!entry.replayReturn) {
       entry.replayReturn = { observedAt: new Date().toISOString(), sequenceNumber: message.sequenceNumber };
     }
   }
@@ -31,6 +40,8 @@ export interface MessageSlice {
   setPeekResults: (messages: PeekedMessage[], truncated?: PeekSource[]) => void;
   appendPeekResults: (messages: PeekedMessage[], source?: PeekSource, truncated?: PeekSource[]) => void;
   clearPeekResults: () => void;
+  removeRecoveredMessages: (keys: Set<string>) => void;
+  recordReplayReturns: (messages: PeekedMessage[]) => void;
 }
 
 export function fitMessages(messages: PeekedMessage[], count: number, bytes: number) {
@@ -73,5 +84,15 @@ export const createMessageSlice: StateCreator<AppState, [["zustand/immer", never
     state.truncatedPeekSources = [];
     state.lastPeekNormalMaxSeqNum = null; state.lastPeekDlqMaxSeqNum = null;
     state.loadedMessageBytes = 0; state.messageBudgetReached = false;
+  }),
+  recordReplayReturns: (messages) => set((state) => observeReplayReturns(state, messages)),
+  removeRecoveredMessages: (keys) => set((state) => {
+    state.peekMessages = state.peekMessages.filter((message) => {
+      const key = messageOperationKey(message);
+      if (!key || !keys.has(key) || !isStandardDlqMessage(message)) return true;
+      state.loadedMessageBytes = Math.max(0, state.loadedMessageBytes - messageBytes(message));
+      if (state.selectedMessage && messageOperationKey(state.selectedMessage) === key) state.selectedMessage = null;
+      return false;
+    });
   }),
 });

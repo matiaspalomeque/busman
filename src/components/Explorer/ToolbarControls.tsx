@@ -1,12 +1,9 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { useConnections } from "../../hooks/useConnections";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
-import { selectActiveConnection, useAppStore } from "../../store/appStore";
-import { groupConnections } from "../../utils/connection";
-import type { QueueMode } from "../../types";
-import { safeColor } from "../../utils/color";
+import { WriteConfirmation } from "./WriteConfirmation";
+import type { Connection, QueueMode } from "../../types";
 import { Icon } from "../Common/Icon";
 
 // ─── Toolbar button ───────────────────────────────────────────────────────────
@@ -29,12 +26,7 @@ export function ToolbarButton({ label, icon, onClick, disabled, title, primary, 
       disabled={disabled}
       title={title}
       aria-pressed={active}
-      className={[
-        "inline-flex items-center gap-1.5 whitespace-nowrap rounded border px-2.5 py-1.5 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40",
-        primary || active
-          ? "border-azure-700 bg-azure-700 text-white hover:bg-azure-800"
-          : "border-zinc-300 text-azure-secondary hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-300 dark:hover:bg-zinc-700",
-      ].join(" ")}
+      className={primary ? "bm-primary" : "bm-button aria-pressed:border-azure-600 aria-pressed:bg-azure-50 aria-pressed:text-azure-700 dark:aria-pressed:border-azure-500 dark:aria-pressed:bg-azure-900/40 dark:aria-pressed:text-azure-200"}
     >
       {icon}
       {label}
@@ -46,26 +38,30 @@ export function ToolbarButton({ label, icon, onClick, disabled, title, primary, 
 
 interface ConfirmModalProps {
   title: string;
-  message: string;
+  message: ReactNode;
+  connection?: Connection | null;
+  target?: string;
+  disabled?: boolean;
   danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmModal({ title, message, danger, onConfirm, onCancel }: ConfirmModalProps) {
+export function ConfirmModal({ title, message, danger, onConfirm, onCancel, connection, target, disabled }: ConfirmModalProps) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const titleId = useId();
+  const [approved, setApproved] = useState(false);
   useDialogFocus(dialog);
   useEscapeKey(onCancel);
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      className="bm-overlay"
       onClick={(e) => e.target === e.currentTarget && onCancel()}
     >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} className="bg-white dark:bg-zinc-900 rounded-lg shadow-xl w-full max-w-sm mx-4 max-h-[90vh] overflow-auto border border-zinc-200 dark:border-zinc-700">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-700">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} className="bm-dialog max-w-md">
+        <div className="bm-dialog-head">
           <h2 id={titleId} className={[
             "text-sm font-semibold flex items-center gap-2",
             danger ? "text-red-600 dark:text-red-400" : "text-amber-600 dark:text-amber-400",
@@ -76,31 +72,33 @@ export function ConfirmModal({ title, message, danger, onConfirm, onCancel }: Co
           <button
             type="button"
             onClick={onCancel}
-            aria-label={t("explorer.toolbar.cancel")}
-            className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200"
+            aria-label={t("connections.close")}
+            className="bm-icon-button"
           >
             <Icon name="close" size={16} />
           </button>
         </div>
 
-        <div className="px-4 py-4">
-          <p className="text-xs text-zinc-600 dark:text-zinc-300">{message}</p>
+        <div className="min-h-0 space-y-3 overflow-auto px-5 py-4">
+          <div className="space-y-2 text-xs text-zinc-600 dark:text-zinc-300">{message}</div>
+          {target && <WriteConfirmation key={target} connection={connection} target={target} onChange={setApproved} />}
         </div>
 
-        <div className="flex justify-end gap-2 px-4 py-3 border-t border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-foot">
           <button
             type="button"
             onClick={onCancel}
-            className="px-3 py-1.5 text-xs rounded border border-zinc-300 dark:border-zinc-600 text-zinc-600 dark:text-zinc-300 hover:bg-zinc-50 dark:hover:bg-zinc-800"
+            className="bm-button"
           >
             {t("explorer.toolbar.cancel")}
           </button>
           <button
             type="button"
             onClick={onConfirm}
+            disabled={disabled || (!!target && !approved)}
             className={[
-              "px-4 py-1.5 text-xs rounded text-white",
-              danger ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600",
+              "bm-primary",
+              danger ? "border-red-700 bg-red-700 enabled:hover:bg-red-800 dark:border-red-700 dark:bg-red-700 dark:enabled:hover:bg-red-800" : "border-amber-700 bg-amber-700 enabled:hover:bg-amber-800 dark:border-amber-700 dark:bg-amber-700 dark:enabled:hover:bg-amber-800",
             ].join(" ")}
           >
             {t("explorer.toolbar.confirm")}
@@ -114,6 +112,7 @@ export function ConfirmModal({ title, message, danger, onConfirm, onCancel }: Co
 // ─── More Actions Dropdown ─────────────────────────────────────────────────────
 
 interface MoreActionsDropdownProps {
+  readOnly?: boolean;
   onMove: () => void;
   onReceive: () => void;
   onReplay: () => void;
@@ -125,7 +124,7 @@ interface MoreActionsDropdownProps {
   canManageRules: boolean;
 }
 
-export function MoreActionsDropdown({ onMove, onReceive, onReplay, onRepublish, onManageRules, disabled, canReplay, canRepublish, canManageRules }: MoreActionsDropdownProps) {
+export function MoreActionsDropdown({ readOnly, onMove, onReceive, onReplay, onRepublish, onManageRules, disabled, canReplay, canRepublish, canManageRules }: MoreActionsDropdownProps) {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -149,7 +148,7 @@ export function MoreActionsDropdown({ onMove, onReceive, onReplay, onRepublish, 
         disabled={disabled}
         aria-haspopup="menu"
         aria-expanded={open}
-        className="flex items-center gap-2 px-2.5 py-1.5 text-xs font-medium border rounded-lg transition-all duration-150 border-zinc-300 dark:border-zinc-600 text-azure-secondary dark:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed"
+        className="bm-button"
         title={t("explorer.toolbar.moreActions")}
       >
         <Icon name="moreHorizontal" size={16} />
@@ -164,7 +163,7 @@ export function MoreActionsDropdown({ onMove, onReceive, onReplay, onRepublish, 
               type="button"
               role="menuitem"
               onClick={() => { onMove(); setOpen(false); }}
-              disabled={disabled}
+              disabled={disabled || readOnly}
               title={t("explorer.toolbar.moveTitle")}
               className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left hover:bg-zinc-100 dark:hover:bg-zinc-700 disabled:opacity-40 disabled:cursor-not-allowed dark:text-zinc-200"
             >
@@ -175,7 +174,7 @@ export function MoreActionsDropdown({ onMove, onReceive, onReplay, onRepublish, 
               type="button"
               role="menuitem"
               onClick={() => { onReceive(); setOpen(false); }}
-              disabled={disabled}
+              disabled={disabled || readOnly}
               title={t("explorer.toolbar.receiveTitle")}
               className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 disabled:opacity-40 disabled:cursor-not-allowed"
             >
@@ -187,7 +186,7 @@ export function MoreActionsDropdown({ onMove, onReceive, onReplay, onRepublish, 
                 type="button"
                 role="menuitem"
                 onClick={() => { onReplay(); setOpen(false); }}
-                disabled={disabled}
+                disabled={disabled || readOnly}
                 title={t("explorer.toolbar.replayTitle")}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -200,7 +199,7 @@ export function MoreActionsDropdown({ onMove, onReceive, onReplay, onRepublish, 
                 type="button"
                 role="menuitem"
                 onClick={() => { onRepublish(); setOpen(false); }}
-                disabled={disabled}
+                disabled={disabled || readOnly}
                 title={t("explorer.toolbar.republishTitle")}
                 className="w-full flex items-center gap-2 px-3 py-2 text-sm text-left text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-900/20 disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -240,7 +239,7 @@ interface ModeSelectorProps {
 export function ModeSelector({ value, onChange }: ModeSelectorProps) {
   const { t } = useTranslation();
   return (
-    <div className="flex shrink-0 items-center border border-zinc-300 dark:border-zinc-600 rounded-lg overflow-hidden">
+    <div className="flex h-8 shrink-0 items-center gap-0.5 rounded-lg bg-zinc-200/70 p-0.5 dark:bg-zinc-800">
       {MODES.map((m) => (
         <button
           type="button"
@@ -248,167 +247,15 @@ export function ModeSelector({ value, onChange }: ModeSelectorProps) {
           onClick={() => onChange(m)}
           aria-pressed={value === m}
           className={[
-            "px-2.5 py-1.5 text-xs font-medium transition-colors",
+            "h-full rounded-md px-2.5 text-xs font-medium transition-colors",
             value === m
-              ? "bg-azure-primary text-white"
-              : "text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-700",
+              ? "bg-white text-azure-700 shadow-sm ring-1 ring-zinc-950/5 dark:bg-zinc-600 dark:text-white"
+              : "text-zinc-600 hover:bg-white/60 dark:text-zinc-300 dark:hover:bg-zinc-700",
           ].join(" ")}
         >
           {t(`modeSelector.${m}`)}
         </button>
       ))}
-    </div>
-  );
-}
-
-// ─── Connection selector ──────────────────────────────────────────────────────
-
-export function ConnectionSelector() {
-  const { t } = useTranslation();
-  const connections = useAppStore((state) => state.connections);
-  const conn = useAppStore(selectActiveConnection);
-  const { setActive } = useConnections();
-  const [open, setOpen] = useState(false);
-  const [search, setSearch] = useState("");
-  const containerRef = useRef<HTMLDivElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const handler = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setOpen(false);
-        setSearch("");
-      }
-    };
-    document.addEventListener("mousedown", handler);
-    return () => document.removeEventListener("mousedown", handler);
-  }, [open]);
-
-  useEffect(() => {
-    if (open) inputRef.current?.focus();
-  }, [open]);
-
-  if (connections.length === 0) {
-    return <span className="text-xs text-zinc-400">{t("explorer.toolbar.noConnections")}</span>;
-  }
-
-  const filtered = search
-    ? connections.filter((c) => c.name.toLowerCase().includes(search.toLowerCase()))
-    : connections;
-
-  const groups = groupConnections(filtered);
-  const showHeaders = groups.length > 1;
-
-  const handleSelect = (id: string) => {
-    void setActive(id);
-    setOpen(false);
-    setSearch("");
-  };
-
-  const envLabel = (key: string) =>
-    key
-      ? t(`explorer.connectionsModal.env.${key}`, key)
-      : t("explorer.connectionsModal.groupOther", "Other");
-
-  return (
-    <div ref={containerRef} className="relative">
-      <button
-        type="button"
-        onClick={() => setOpen((o) => !o)}
-        aria-haspopup="menu"
-        aria-expanded={open}
-        className="flex items-center gap-1.5 text-xs px-2 py-1.5 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent hover:bg-zinc-100 dark:hover:bg-zinc-700 focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200 max-w-48 transition-colors"
-      >
-        {conn ? (
-          <>
-            {safeColor(conn.environmentColor) && (
-              <span
-                className="w-1.5 h-1.5 rounded-full shrink-0"
-                style={{ backgroundColor: safeColor(conn.environmentColor) }}
-              />
-            )}
-            <span className="truncate">{conn.name}</span>
-          </>
-        ) : (
-          <span className="text-zinc-400 truncate">{t("explorer.toolbar.selectConnection")}</span>
-        )}
-        <Icon name="chevronDown" size={10} className="shrink-0 opacity-50 ml-auto pl-0.5" />
-      </button>
-
-      {open && (
-        <div role="menu" className="absolute right-0 top-full mt-1 w-64 rounded-lg border border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-800 shadow-lg z-50 overflow-hidden">
-          {/* Search */}
-          <div className="p-2 border-b border-zinc-100 dark:border-zinc-700">
-            <div className="relative">
-              <Icon
-                name="search"
-                size={12}
-                className="absolute left-2 top-1/2 -translate-y-1/2 text-zinc-400 pointer-events-none"
-              />
-              <input
-                ref={inputRef}
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === "Escape") {
-                    if (search) setSearch("");
-                    else setOpen(false);
-                  }
-                }}
-                placeholder={t("explorer.toolbar.searchConnections")}
-                className="w-full text-xs pl-6 pr-2 py-1.5 rounded border border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
-              />
-            </div>
-          </div>
-
-          {/* List */}
-          <div className="max-h-64 overflow-y-auto py-1">
-            {filtered.length === 0 ? (
-              <p className="text-xs text-zinc-400 px-3 py-2">
-                {t("explorer.toolbar.noSearchResults")}
-              </p>
-            ) : (
-              groups.map(({ key, items }) => (
-                <div key={key || "__other"}>
-                  {showHeaders && (
-                    <p className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 px-3 pt-2 pb-0.5">
-                      {envLabel(key)}
-                    </p>
-                  )}
-                  {items.map((c) => (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      key={c.id}
-                      onClick={() => handleSelect(c.id)}
-                      className={[
-                        "w-full flex items-center gap-2 px-3 py-2 text-left transition-colors",
-                        conn?.id === c.id
-                          ? "bg-azure-primary/5 text-azure-primary"
-                          : "text-zinc-700 dark:text-zinc-200 hover:bg-zinc-50 dark:hover:bg-zinc-700/60",
-                      ].join(" ")}
-                    >
-                      <span
-                        className="w-1.5 h-1.5 rounded-full shrink-0"
-                        style={{
-                          backgroundColor:
-                            safeColor(c.environmentColor) ?? "rgb(161 161 170)",
-                        }}
-                      />
-                      <span className="truncate flex-1 text-xs">{c.name}</span>
-                      {conn?.id === c.id && (
-                        <Icon name="chevronRight" size={10} className="shrink-0" />
-                      )}
-                    </button>
-                  ))}
-                </div>
-              ))
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }

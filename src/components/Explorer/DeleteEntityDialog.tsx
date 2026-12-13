@@ -5,6 +5,7 @@ import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { extractNamespace } from "../../utils/connection";
+import { WriteConfirmation } from "./WriteConfirmation";
 
 export function DeleteEntityDialog() {
   const { t } = useTranslation();
@@ -12,7 +13,6 @@ export function DeleteEntityDialog() {
   const {
     deleteEntityTarget,
     setDeleteEntityTarget,
-    explorerSelection,
     clearExplorerSelection,
     clearPeekResults,
     addEventLogEntry,
@@ -21,6 +21,7 @@ export function DeleteEntityDialog() {
   } = useAppStore();
 
   const [deleting, setDeleting] = useState(false);
+  const [approved, setApproved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const close = () => {
@@ -39,6 +40,7 @@ export function DeleteEntityDialog() {
   const displayName = type === "subscription" ? `${topicName}/${name}` : name;
 
   const isSelectedEntity = () => {
+    const { explorerSelection } = useAppStore.getState();
     if (type === "queue") {
       return explorerSelection.kind === "queue" && explorerSelection.queueName === name;
     }
@@ -57,7 +59,7 @@ export function DeleteEntityDialog() {
   };
 
   const handleDelete = async () => {
-    if (!conn) return;
+    if (!conn || conn.readOnly || !approved || deleting) return;
 
     setDeleting(true);
     setError(null);
@@ -91,6 +93,11 @@ export function DeleteEntityDialog() {
 
       updateEventLogEntry(logId, "success");
 
+      // A dismissed dialog can finish after another namespace has loaded.
+      const current = useAppStore.getState();
+      const active = selectActiveConnection(current);
+      if (active?.id !== conn.id || active.connectionString !== conn.connectionString || active.authMode !== conn.authMode) return;
+
       // Clear selection if the deleted entity was selected
       if (isSelectedEntity()) {
         clearExplorerSelection();
@@ -98,7 +105,7 @@ export function DeleteEntityDialog() {
       }
 
       removeEntity(type, name, topicName);
-      close();
+      if (current.deleteEntityTarget === deleteEntityTarget) close();
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       setError(t("explorer.entityManagement.deleteError", { type: typeLabel, error: msg }));
@@ -110,12 +117,12 @@ export function DeleteEntityDialog() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
+      className="bm-overlay"
       onClick={(e) => e.target === e.currentTarget && close()}
     >
-      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="delete-entity-title" className="flex min-h-[17rem] w-full max-w-sm flex-col overflow-hidden rounded-lg border border-zinc-200 bg-white shadow-xl mx-4 dark:border-zinc-700 dark:bg-zinc-900">
+      <div ref={dialog} role="dialog" aria-modal="true" aria-labelledby="delete-entity-title" className="bm-dialog min-h-[17rem] max-w-md">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-head">
           <h2 id="delete-entity-title" className="text-sm font-semibold text-red-600 dark:text-red-400 flex items-center gap-2">
             <Icon name="trash" size={15} />
             {t("explorer.entityManagement.delete")} {typeLabel}
@@ -126,7 +133,7 @@ export function DeleteEntityDialog() {
         </div>
 
         {/* Body */}
-        <div className="flex-1 px-4 py-4 space-y-3">
+        <div className="flex-1 overflow-y-auto break-words px-4 py-4 space-y-3">
           <p className="text-xs text-zinc-600 dark:text-zinc-300">
             {t("explorer.entityManagement.deleteConfirm", { type: typeLabel, name: displayName })}
           </p>
@@ -136,6 +143,8 @@ export function DeleteEntityDialog() {
               {t("explorer.entityManagement.deleteTopicWarning")}
             </p>
           )}
+
+          <WriteConfirmation key={type} connection={conn} target={displayName} onChange={setApproved} />
 
           <div className="h-12 overflow-y-auto" aria-live="assertive">
             {error && (
@@ -147,7 +156,7 @@ export function DeleteEntityDialog() {
         </div>
 
         {/* Footer */}
-        <div className="flex justify-end gap-2 px-4 py-3 border-t border-zinc-200 dark:border-zinc-700">
+        <div className="bm-dialog-foot">
           <button
             data-dialog-initial-focus
             onClick={close}
@@ -157,7 +166,7 @@ export function DeleteEntityDialog() {
           </button>
           <button
             onClick={handleDelete}
-            disabled={deleting}
+            disabled={deleting || !approved || !conn || conn.readOnly}
             className="px-4 py-1.5 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
           >
             {deleting ? t("explorer.entityManagement.deleting") : t("explorer.entityManagement.delete")}

@@ -29,9 +29,20 @@ describe("operation journal", () => {
     expect(loadOperationJournal().entries[0].outcome?.counts.settled).toBe(2);
   });
   it("bounds retention and entry count", () => {
-    const old = { ...entry(), time: new Date(Date.now() - JOURNAL_RETENTION_MS - 1).toISOString() };
+    const old = { ...entry(), status: "success" as const, time: new Date(Date.now() - JOURNAL_RETENTION_MS - 1).toISOString() };
     expect(journalMetadata([old])).toHaveLength(0);
-    expect(journalMetadata(Array.from({ length: 600 }, (_, id) => ({ ...entry(), id: String(id) })))).toHaveLength(500);
+    expect(journalMetadata(Array.from({ length: 600 }, (_, id) => ({ ...entry(), status: "success", id: String(id) })))).toHaveLength(500);
+  });
+  it("retains interrupted and unreviewed writes across rotation, expiration and restart", () => {
+    const old = { ...entry(), time: new Date(Date.now() - 2 * JOURNAL_RETENTION_MS).toISOString() };
+    const reads: EventLogEntry[] = Array.from({ length: 501 }, (_, i) => ({
+      ...entry(), id: String(i), operation: "Browse", status: "success",
+    }));
+    expect(saveOperationJournal([...reads, old, { ...old, id: "unconfirmed", status: "unknown" }])).toBeNull();
+    const loaded = loadOperationJournal().entries;
+    expect(loaded).toHaveLength(500);
+    expect(loaded.slice(-2).map(item => item.status)).toEqual(["unknown", "unknown"]);
+    expect(journalMetadata(loaded.map(item => ({ ...item, reconciledAt: new Date().toISOString() })))).toHaveLength(498);
   });
   it("reports corrupted data and storage failure", () => {
     localStorage.setItem(JOURNAL_KEY, "{invalid");

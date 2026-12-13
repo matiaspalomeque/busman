@@ -13,6 +13,7 @@ export function useDialogFocus(dialogRef: RefObject<HTMLElement | null>, onEscap
     const previousFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const tabStops = () => Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter((element) =>
       element.tabIndex >= 0 && !element.matches(":disabled") && !element.closest("[hidden], [inert]") &&
+      (element.tagName === "SUMMARY" || !element.closest("details:not([open])")) &&
       element.closest('[role="dialog"]') === dialog && element.checkVisibility?.({ visibilityProperty: true }) !== false
     );
     const initialFocus = dialog.querySelector<HTMLElement>("[data-dialog-initial-focus]")

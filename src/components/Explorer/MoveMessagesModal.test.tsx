@@ -5,6 +5,7 @@ import { useAppStore } from "../../store/appStore";
 import type { Connection, PeekedMessage } from "../../types";
 import { MoveMessagesModal } from "./MoveMessagesModal";
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn().mockResolvedValue(80) }));
 const mocks = vi.hoisted(() => ({
   runOperation: vi.fn(),
 }));
@@ -69,12 +70,29 @@ describe("MoveMessagesModal", () => {
     vi.restoreAllMocks();
   });
 
-  it("passes peeked message metadata to single-message move actions", () => {
+  it.each(["normal", "both", "dlq"] as const)("checks same-queue moves including case variants in %s", mode => {
+    const store = useAppStore.getState();
+    store.setConnections([CONN]);
+    store.setActiveConnectionId(CONN.id);
+    store.setExplorerQueue("orders");
+    store.setPeekMode(mode);
+    render(<MoveMessagesModal />);
+    const button = screen.getByRole("button", { name: "Move" }) as HTMLButtonElement;
+    for (const target of ["orders", " ORDERS "]) {
+      fireEvent.change(screen.getByPlaceholderText("target-queue"), { target: { value: target } });
+      expect(button.disabled).toBe(mode !== "dlq");
+    }
+    fireEvent.click(button);
+    expect(mocks.runOperation).toHaveBeenCalledTimes(mode === "dlq" ? 1 : 0);
+  });
+
+  it("passes peeked message metadata to single-message move actions", async () => {
     renderSingleMoveModal();
 
     fireEvent.change(screen.getByPlaceholderText("target-queue"), {
       target: { value: "q2" },
     });
+    await screen.findByText(/Deferred messages are requested directly/);
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
     expect(mocks.runOperation).toHaveBeenCalledWith(
@@ -96,12 +114,13 @@ describe("MoveMessagesModal", () => {
     );
   });
 
-  it("passes the signed int64 maximum to an atomic move as an exact string", () => {
+  it("passes the signed int64 maximum to an atomic move as an exact string", async () => {
     renderSingleMoveModal(message("9223372036854775807"));
 
     fireEvent.change(screen.getByPlaceholderText("target-queue"), {
       target: { value: "q2" },
     });
+    await screen.findByText(/Deferred messages are requested directly/);
     fireEvent.click(screen.getByRole("button", { name: "Move" }));
 
     expect(mocks.runOperation).toHaveBeenCalledWith(

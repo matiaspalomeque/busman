@@ -622,6 +622,28 @@ func TestBoundedIntFromEnvClampsUnsafeValues(t *testing.T) {
 	}
 }
 
+func TestSingleActionRejectsChangedPreviewBeforeAccessingBroker(t *testing.T) {
+	raw := json.RawMessage(`{"action":"replay","queueName":"orders","sequenceNumber":2,"scanBudget":100,"env":{"SINGLE_MSG_SCAN_BUDGET":"200"}}`)
+	if _, err := handleSingleMessageAction(t.Context(), raw); err == nil || !strings.Contains(err.Error(), "lookup limit changed") {
+		t.Fatalf("stale budget reached broker setup: %v", err)
+	}
+	seq := int64(2)
+	p := singleMessageActionParams{SequenceNumber: seq, State: "deferred"}
+	target := &azservicebus.ReceivedMessage{SequenceNumber: &seq, State: azservicebus.MessageStateActive}
+	if err := validateSingleMessageTarget(p, target, "peeking"); err == nil {
+		t.Fatal("changed deferred state would trigger an active scan")
+	}
+}
+
+func TestTopicComparisonKeepsOnlyConfiguration(t *testing.T) {
+	ttl, metadata, ordering := "PT5M", "private", true
+	settings := topicSettings(admin.TopicProperties{DefaultMessageTimeToLive: &ttl, UserMetadata: &metadata, SupportOrdering: &ordering})
+	raw, err := json.Marshal(settings)
+	if err != nil || strings.Contains(string(raw), "private") || settings["defaultMessageTimeToLive"] != ttl || settings["supportOrdering"] != true || settings["enablePartitioning"] != nil {
+		t.Fatalf("unexpected settings: %s %v", raw, err)
+	}
+}
+
 func TestValidateMoveSourceDest(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -631,6 +653,9 @@ func TestValidateMoveSourceDest(t *testing.T) {
 		isSubscription bool
 		expectErr      bool
 	}{
+		{name: "normal rejects mixed case", source: "orders", dest: "ORDERS", mode: "normal", expectErr: true},
+		{name: "both rejects mixed case", source: "Foo/bar", dest: "foo/BAR", mode: "both", expectErr: true},
+		{name: "dlq permits mixed case", source: "orders", dest: "ORDERS", mode: "dlq"},
 		{
 			name:      "normal mode blocks same queue",
 			source:    "queue1",
@@ -901,11 +926,11 @@ func TestGetAdminClientCachesInstance(t *testing.T) {
 	// validates format, not reachability.
 	cs := "Endpoint=sb://test.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=dGVzdA=="
 
-	c1, err := getAdminClient(cs)
+	c1, err := getAdminClient(busConnection{connectionString: cs})
 	if err != nil {
 		t.Fatalf("first call failed: %v", err)
 	}
-	c2, err := getAdminClient(cs)
+	c2, err := getAdminClient(busConnection{connectionString: cs})
 	if err != nil {
 		t.Fatalf("second call failed: %v", err)
 	}
@@ -916,7 +941,7 @@ func TestGetAdminClientCachesInstance(t *testing.T) {
 
 	// Different connection string should give a different client.
 	cs2 := "Endpoint=sb://other.servicebus.windows.net/;SharedAccessKeyName=RootManageSharedAccessKey;SharedAccessKey=b3RoZXI="
-	c3, err := getAdminClient(cs2)
+	c3, err := getAdminClient(busConnection{connectionString: cs2})
 	if err != nil {
 		t.Fatalf("third call failed: %v", err)
 	}
@@ -2599,7 +2624,7 @@ func TestKnownSingleMessageScanLeavesNoUnusedCreditsDuringAction(t *testing.T) {
 
 func TestOutboundMessagePreservesSubmittedJSON(t *testing.T) {
 	body := `{ "orderId" : 9007199254740993, "amount" : 12.00 }`
-	message, err := outboundMessage(map[string]any{"body": body, "contentType": "application/json"})
+	message, err := outboundMessage(sendPayload{Body: body, ContentType: "application/json"})
 	if err != nil {
 		t.Fatal(err)
 	}

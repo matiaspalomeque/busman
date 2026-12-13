@@ -4,6 +4,7 @@ import { useAppStore } from "../../store/appStore";
 import { Icon } from "../Common/Icon";
 import type { PeekedMessage } from "../../types";
 import { isDeadLetterMessage } from "../../utils/messageOperation";
+import { exactMessageFilter } from "../../utils/messageSearch";
 
 // ─── Analysis (single pass) ───────────────────────────────────────────────────
 
@@ -31,7 +32,7 @@ function computeInsights(messages: PeekedMessage[]) {
     // DLQ / normal split + reason frequency
     if (isDeadLetterMessage(m)) {
       dlqCount++;
-      const r = m.deadLetterReason ?? "(unknown)";
+      const r = m.deadLetterReason ?? "";
       reasonMap[r] = (reasonMap[r] ?? 0) + 1;
     } else {
       normalCount++;
@@ -100,8 +101,9 @@ function computeInsights(messages: PeekedMessage[]) {
   if (minTime !== null && maxTime !== null && minTime !== maxTime) {
     const ms = maxTime - minTime;
     const h = ms / 3_600_000;
-    timeSpanLabel = h < 1
-      ? `${Math.round(ms / 60_000)}m`
+    timeSpanLabel = ms < 60_000
+      ? `${Math.ceil(ms / 1000)}s`
+      : h < 1 ? `${Math.round(ms / 60_000)}m`
       : h < 24
         ? `${h.toFixed(1)}h`
         : `${Math.round(h / 24)}d`;
@@ -145,13 +147,13 @@ const FINDING_STYLES = {
   info: "bg-blue-50 dark:bg-blue-900/20 text-blue-700 dark:text-blue-300 border-blue-200 dark:border-blue-800",
 } as const;
 
-const FINDING_ICONS = { error: "✕", warning: "⚠", success: "✓", info: "ℹ" } as const;
+const FINDING_ICONS = { error: "alertTriangle", warning: "alertTriangle", success: "present", info: "info" } as const;
 
 // ─── Utilities ────────────────────────────────────────────────────────────────
 
-function formatTime(ts: number | null): string {
+function formatTime(ts: number | null, locale: string): string {
   if (ts === null) return "—";
-  return new Date(ts).toLocaleString(undefined, {
+  return new Date(ts).toLocaleString(locale, {
     month: "short",
     day: "numeric",
     hour: "2-digit",
@@ -165,30 +167,21 @@ function StatCard({
   label,
   value,
   sub,
-  accent = false,
   color,
 }: {
   label: string;
   value: string | number;
   sub?: string;
-  accent?: boolean;
   color?: "red" | "blue" | "violet";
 }) {
   const valueClass = color ? VALUE_COLORS[color] : VALUE_COLORS.default;
   return (
-    <div
-      className={[
-        "rounded-lg p-4 border flex flex-col gap-0.5 min-w-0",
-        accent
-          ? "bg-violet-50 dark:bg-violet-900/15 border-violet-200 dark:border-violet-800"
-          : "bg-white dark:bg-zinc-800 border-zinc-200 dark:border-zinc-700",
-      ].join(" ")}
-    >
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+    <div className="flex min-w-0 flex-col gap-1 px-4 py-3">
+      <span className="text-[11px] font-medium text-zinc-600 dark:text-zinc-300">
         {label}
       </span>
-      <span className={`text-2xl sm:text-3xl font-bold tabular-nums leading-tight ${valueClass}`}>{value}</span>
-      {sub && <span className="text-[11px] text-zinc-400 dark:text-zinc-500 mt-0.5">{sub}</span>}
+      <span className={`text-[23px] font-semibold tabular-nums leading-7 ${valueClass}`}>{value}</span>
+      {sub && <span className="bm-muted">{sub}</span>}
     </div>
   );
 }
@@ -209,13 +202,13 @@ function BarRow({
   const pct = pctOf > 0 ? Math.round((count / pctOf) * 100) : 0;
   const barWidth = maxCount > 0 ? (count / maxCount) * 100 : 0;
   return (
-    <div className="space-y-1.5">
+    <div className="min-w-0 flex-1 space-y-1.5">
       <div className="flex min-w-0 items-center justify-between gap-3">
         <span className="min-w-0 text-xs text-zinc-600 dark:text-zinc-300 truncate flex-1 font-mono" title={label}>
           {label}
         </span>
         <span className="text-xs text-zinc-500 dark:text-zinc-400 tabular-nums shrink-0">
-          {count} <span className="text-zinc-400 dark:text-zinc-500">({pct}%)</span>
+          {count} <span className="text-zinc-500 dark:text-zinc-400">({pct}%)</span>
         </span>
       </div>
       <div className="h-1.5 bg-zinc-100 dark:bg-zinc-700 rounded-full overflow-hidden">
@@ -231,7 +224,7 @@ function BarRow({
 function FindingBadge({ text, kind }: { text: string; kind: keyof typeof FINDING_STYLES }) {
   return (
     <div className={`flex items-start gap-2.5 px-3 py-2.5 rounded-lg border text-xs leading-snug ${FINDING_STYLES[kind]}`}>
-      <span className="shrink-0 font-bold mt-px">{FINDING_ICONS[kind]}</span>
+      <Icon name={FINDING_ICONS[kind]} size={15} className="mt-px shrink-0" />
       <span className="min-w-0 break-words">{text}</span>
     </div>
   );
@@ -239,19 +232,20 @@ function FindingBadge({ text, kind }: { text: string; kind: keyof typeof FINDING
 
 function Section({ title, sub, children }: { title: string; sub?: string; children: React.ReactNode }) {
   return (
-    <section className="bg-white dark:bg-zinc-800 rounded-lg border border-zinc-200 dark:border-zinc-700 overflow-hidden">
-      <div className="px-5 py-3.5 border-b border-zinc-100 dark:border-zinc-700/60">
-        <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+    <section className="overflow-hidden rounded-lg border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 border-b border-zinc-100 px-4 py-2.5 dark:border-zinc-700">
+        <span className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">
           {title}
         </span>
-        {sub && <span className="ml-2 text-[10px] text-zinc-400 dark:text-zinc-600">{sub}</span>}
+        {sub && <span className="bm-muted">{sub}</span>}
       </div>
-      <div className="p-5">{children}</div>
+      <div className="p-4">{children}</div>
     </section>
   );
 }
 
 function HourHeatmap({ buckets, maxCount }: { buckets: number[]; maxCount: number }) {
+  const { t } = useTranslation();
   return (
     <div className="space-y-2">
       <div className="flex gap-0.5">
@@ -270,7 +264,7 @@ function HourHeatmap({ buckets, maxCount }: { buckets: number[]; maxCount: numbe
                 title={`${String(h).padStart(2, "0")}:00 — ${count} msg${count !== 1 ? "s" : ""}`}
               />
               {h % 3 === 0 && (
-                <span className="text-[9px] text-zinc-400 dark:text-zinc-500 tabular-nums select-none">
+                <span className="text-[10px] text-zinc-600 dark:text-zinc-400 tabular-nums select-none">
                   {String(h).padStart(2, "0")}
                 </span>
               )}
@@ -279,13 +273,13 @@ function HourHeatmap({ buckets, maxCount }: { buckets: number[]; maxCount: numbe
         })}
       </div>
       <div className="flex items-center gap-2 justify-end">
-        <span className="text-[10px] text-zinc-400">Less</span>
+        <span className="bm-muted">{t("insights.less")}</span>
         <div className="flex gap-0.5">
           {[0.1, 0.3, 0.5, 0.7, 0.9].map((v) => (
             <div key={v} className="w-3 h-3 rounded-sm" style={{ backgroundColor: `rgba(139, 92, 246, ${v})` }} />
           ))}
         </div>
-        <span className="text-[10px] text-zinc-400">More</span>
+        <span className="bm-muted">{t("insights.more")}</span>
       </div>
     </div>
   );
@@ -294,7 +288,7 @@ function HourHeatmap({ buckets, maxCount }: { buckets: number[]; maxCount: numbe
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function MessageInsightsPanel() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const peekMessages = useAppStore((state) => state.peekMessages);
   const setIsInsightsPanelOpen = useAppStore((state) => state.setIsInsightsPanelOpen);
   const ins = useMemo(() => computeInsights(peekMessages), [peekMessages]);
@@ -319,13 +313,13 @@ export function MessageInsightsPanel() {
   return (
     <div className="flex-1 min-w-0 flex flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-950/40">
       {/* Header bar */}
-      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-6 py-3 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-700">
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 bg-white dark:bg-zinc-900 border-b border-zinc-200 dark:border-zinc-700">
         <div className="flex min-w-0 items-center gap-2.5">
-          <Icon name="chartBar" size={14} className="text-violet-500" />
+          <Icon name="chartBar" size={14} className="text-azure-700 dark:text-azure-400" />
           <span className="min-w-0 text-sm font-semibold text-zinc-800 dark:text-zinc-100 truncate">
             {t("insights.title")}
           </span>
-          <span className="shrink-0 text-xs text-zinc-400 dark:text-zinc-500 border border-zinc-200 dark:border-zinc-700 rounded-full px-2 py-0.5">
+          <span className="bm-muted">
             {t("insights.analyzedCount", { count: ins.total })}
           </span>
         </div>
@@ -342,15 +336,14 @@ export function MessageInsightsPanel() {
 
       {/* Scrollable body */}
       <div className="flex-1 overflow-y-auto">
-        <div className="p-6 space-y-5 max-w-5xl mx-auto">
+        <div className="mx-auto max-w-5xl space-y-4 p-4">
 
           {/* Stat cards */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+          <div className="grid grid-cols-4 divide-x divide-zinc-200 rounded-lg border border-zinc-200 bg-white dark:divide-zinc-700 dark:border-zinc-700 dark:bg-zinc-900">
             <StatCard
               label={t("insights.totalMessages")}
               value={ins.total}
               sub={ins.timeSpanLabel ? t("insights.timeSpan", { duration: ins.timeSpanLabel }) : undefined}
-              accent
             />
             <StatCard
               label={t("insights.dlqMessages")}
@@ -372,23 +365,34 @@ export function MessageInsightsPanel() {
           </div>
 
           {/* Error distribution + Findings */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
-            <Section title={t("insights.errorDistribution")}>
+          <div className="insight-sections grid gap-4">
+            <Section title={t("insights.errorDistribution")} sub={ins.dlqCount ? t("recovery.filterHint") : undefined}>
               {ins.topReasons.length === 0 ? (
-                <p className="text-xs text-zinc-400 dark:text-zinc-500 italic">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 italic">
                   {t("insights.noDlqMessages")}
                 </p>
               ) : (
                 <div className="space-y-4">
                   {ins.topReasons.map(([reason, count]) => (
-                    <BarRow
+                    <button
                       key={reason}
-                      label={reason}
-                      count={count}
-                      pctOf={ins.dlqCount}
-                      maxCount={ins.topReasons[0]?.[1] ?? 1}
-                      colorClass="bg-red-400 dark:bg-red-500"
-                    />
+                      type="button"
+                      className="flex w-full items-center gap-2 rounded text-left hover:underline focus-visible:ring-2 focus-visible:ring-azure-primary"
+                      aria-label={t("recovery.filterReason", { reason: reason || t("recovery.unknownReason"), count })}
+                      onClick={() => {
+                        useAppStore.getState().setGridFilters(exactMessageFilter("deadLetterReason", reason));
+                        setIsInsightsPanelOpen(false);
+                      }}
+                    >
+                      <BarRow
+                        label={reason || t("recovery.unknownReason")}
+                        count={count}
+                        pctOf={ins.dlqCount}
+                        maxCount={ins.dlqCount}
+                        colorClass="bg-amber-500 dark:bg-amber-400"
+                      />
+                      <Icon name="chevronRight" size={14} className="text-zinc-500 dark:text-zinc-400" />
+                    </button>
                   ))}
                 </div>
               )}
@@ -406,19 +410,19 @@ export function MessageInsightsPanel() {
           {/* Time heatmap */}
           <Section
             title={t("insights.timeDistribution")}
-            sub={ins.minTime ? `${formatTime(ins.minTime)} → ${formatTime(ins.maxTime)}` : undefined}
+            sub={ins.minTime ? `${formatTime(ins.minTime, i18n.language)} → ${formatTime(ins.maxTime, i18n.language)}` : undefined}
           >
             <HourHeatmap buckets={ins.hourBuckets} maxCount={ins.maxHourCount} />
           </Section>
 
           {/* JSON schema + Content types */}
-          <div className="grid grid-cols-1 xl:grid-cols-2 gap-5">
+          <div className="insight-sections grid gap-4">
             <Section
               title={t("insights.jsonSchema")}
               sub={ins.jsonBodyCount > 0 ? t("insights.jsonSchemaDesc", { count: ins.jsonBodyCount }) : undefined}
             >
               {ins.topFields.length === 0 ? (
-                <p className="text-xs text-zinc-400 dark:text-zinc-500 italic">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 italic">
                   {t("insights.noJsonBodies")}
                 </p>
               ) : (
@@ -439,7 +443,7 @@ export function MessageInsightsPanel() {
 
             <Section title={t("insights.contentTypes")}>
               {ins.topContentTypes.length === 0 ? (
-                <p className="text-xs text-zinc-400 dark:text-zinc-500 italic">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400 italic">
                   {t("insights.noData")}
                 </p>
               ) : (

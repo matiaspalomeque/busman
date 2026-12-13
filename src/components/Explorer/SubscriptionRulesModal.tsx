@@ -10,6 +10,7 @@ import type { RuleDraft } from "../../utils/subscriptionRules";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { logHandledError } from "../../utils/logging";
+import { WriteConfirmation } from "./WriteConfirmation";
 
 const NEW_RULE_KEY = "__new__";
 
@@ -35,6 +36,7 @@ export function SubscriptionRulesModal() {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [approved, setApproved] = useState(false);
 
   const canRender = conn != null && explorerSelection.kind === "subscription";
   const currentRule = useMemo(
@@ -121,8 +123,12 @@ export function SubscriptionRulesModal() {
 
   if (!canRender) return null;
 
+  const canEdit = !conn.readOnly && !saving && !deleting;
+  const canSave = canEdit && approved && (isNewRule || !!currentRule);
+  const canDelete = canEdit && approved && !isNewRule && !!currentRule && currentRule.name !== "$Default";
+
   const saveRule = async () => {
-    if (!conn || explorerSelection.kind !== "subscription") return;
+    if (!canSave) return;
 
     setSaving(true);
     setMutationError(null);
@@ -153,7 +159,7 @@ export function SubscriptionRulesModal() {
   };
 
   const deleteRule = async () => {
-    if (!conn || explorerSelection.kind !== "subscription" || isNewRule || !currentRule) return;
+    if (!canDelete) return;
     if (!window.confirm(t("explorer.rules.deleteConfirm", { name: currentRule.name }))) return;
 
     setDeleting(true);
@@ -188,6 +194,7 @@ export function SubscriptionRulesModal() {
   };
 
   const onNewRule = () => {
+    if (!canEdit) return;
     setSelectedKey(NEW_RULE_KEY);
     setDraft(buildRuleDraft());
     setMutationError(null);
@@ -200,7 +207,7 @@ export function SubscriptionRulesModal() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
+      className="bm-overlay"
       onClick={(event) => {
         if (event.target === event.currentTarget) close();
       }}
@@ -220,11 +227,11 @@ export function SubscriptionRulesModal() {
           </div>
 
           <div className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3 dark:border-zinc-700">
-            <button onClick={onNewRule} className="flex items-center gap-1 rounded border border-azure-primary px-2.5 py-1.5 text-xs text-azure-primary hover:bg-azure-primary/10">
+            <button onClick={onNewRule} disabled={!canEdit || loading} className="flex items-center gap-1 rounded border border-azure-primary px-2.5 py-1.5 text-xs text-azure-primary hover:bg-azure-primary/10 disabled:opacity-50">
               <Icon name="plus" size={12} />
               {t("explorer.rules.newRule")}
             </button>
-            <button onClick={() => { void loadRules(selectedKey); }} className="rounded border border-zinc-300 px-2.5 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800">
+            <button onClick={() => { void loadRules(selectedKey); }} disabled={loading || saving || deleting} className="rounded border border-zinc-300 px-2.5 py-1.5 text-xs text-zinc-600 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800 disabled:opacity-50">
               {t("explorer.rules.refresh")}
             </button>
           </div>
@@ -291,12 +298,12 @@ export function SubscriptionRulesModal() {
                 <h3 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                   {isNewRule ? t("explorer.rules.newRule") : draft.name || t("explorer.rules.editor")}
                 </h3>
-                <p className="text-xs text-zinc-500 dark:text-zinc-400">{t("explorer.rules.editorHint")}</p>
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">{t(conn.readOnly ? "connectionAuth.readOnly" : "explorer.rules.editorHint")}</p>
               </div>
               {!isNewRule && (
                 <button
                   onClick={() => void deleteRule()}
-                  disabled={deleting || currentRule?.name === "$Default"}
+                  disabled={!canDelete}
                   className="rounded border border-red-300 px-3 py-1.5 text-xs text-red-600 hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-800 dark:text-red-400 dark:hover:bg-red-950/30"
                 >
                   {deleting ? t("explorer.rules.deleting") : t("explorer.rules.delete")}
@@ -305,7 +312,7 @@ export function SubscriptionRulesModal() {
             </div>
           </div>
 
-          <div className="flex-1 space-y-4 overflow-y-auto px-5 py-4">
+          <fieldset disabled={!canEdit} className="flex-1 min-w-0 space-y-4 overflow-y-auto px-5 py-4">
             <div>
               <label className={labelClass}>{t("explorer.rules.ruleName")}</label>
               <input
@@ -456,7 +463,14 @@ export function SubscriptionRulesModal() {
                 {mutationError}
               </div>
             )}
-          </div>
+          </fieldset>
+
+          <WriteConfirmation
+            key={selectedKey}
+            connection={conn}
+            target={selectedKey ? `${explorerSelection.topicName}/${explorerSelection.subscriptionName}` : ""}
+            onChange={setApproved}
+          />
 
           <div className="flex items-center justify-between gap-3 border-t border-zinc-200 px-5 py-4 dark:border-zinc-700">
             <span className="text-xs text-zinc-500 dark:text-zinc-400">{t("explorer.rules.footerHint")}</span>
@@ -466,7 +480,7 @@ export function SubscriptionRulesModal() {
               </button>
               <button
                 onClick={() => void saveRule()}
-                disabled={saving}
+                disabled={!canSave}
                 className="rounded bg-azure-primary px-3 py-1.5 text-xs text-white hover:bg-azure-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 {saving ? t("explorer.rules.saving") : t("explorer.rules.save")}

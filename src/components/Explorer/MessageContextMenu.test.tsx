@@ -59,7 +59,7 @@ function renderMenu(msg: PeekedMessage) {
 describe("MessageContextMenu", () => {
   beforeEach(() => {
     useAppStore.setState(useAppStore.getInitialState());
-    mocks.invoke.mockReset();
+    mocks.invoke.mockReset().mockResolvedValue(90);
     mocks.runOperation.mockReset();
     vi.spyOn(crypto, "randomUUID").mockReturnValue(
       "00000000-0000-0000-0000-000000000001" as `${string}-${string}-${string}-${string}-${string}`,
@@ -251,6 +251,7 @@ describe("MessageContextMenu", () => {
     renderMenu(msg);
 
     fireEvent.click(screen.getByText("Replay to main queue"));
+    await screen.findByText(/Deferred messages are requested directly/);
     fireEvent.click(screen.getByText("Replay"));
 
     const key = messageOperationKey(msg);
@@ -276,11 +277,12 @@ describe("MessageContextMenu", () => {
     });
   });
 
-  it("targets a sequence number beyond JavaScript's safe integer range without coercion", () => {
+  it("targets a sequence number beyond JavaScript's safe integer range without coercion", async () => {
     mocks.runOperation.mockResolvedValue({ exitCode: 0 });
     renderMenu(message("Dead Letter Queue: q1", "9007199254740993"));
 
     fireEvent.click(screen.getByText("Delete this message"));
+    await screen.findByText(/up to 90 messages/);
     fireEvent.click(screen.getByText("Delete"));
 
     expect(mocks.runOperation).toHaveBeenCalledWith(

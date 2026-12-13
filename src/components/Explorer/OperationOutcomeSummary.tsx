@@ -7,7 +7,7 @@ export function OperationOutcomeSummary({ counts, operation, isRunning, needsRev
 }) {
   const { t, i18n } = useTranslation();
   const removalOnly = operation === "Receive" || operation === "DeleteMessage";
-  const confirmedCounts = (sent: number, settled: number) => t(
+  const confirmedCounts = (sent: number, settled: number) => operation === "Send" ? t("safety.sent", { count: sent }) : t(
     removalOnly ? "explorer.progress.confirmedRemovals" : "explorer.progress.confirmedCounts",
     { sent: sent.toLocaleString(i18n.language), settled: settled.toLocaleString(i18n.language) },
   );

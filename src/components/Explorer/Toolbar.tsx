@@ -6,20 +6,23 @@ import { MAX_LOADED_BYTES, MAX_LOADED_MESSAGES } from "../../store/messageSlice"
 import { useScript } from "../../hooks/useScript";
 import { Icon } from "../Common/Icon";
 import { extractNamespace } from "../../utils/connection";
-import { exitCodeToStatus } from "../../utils/exitCode";
+import { describeOperation, executeOperation } from "../../utils/executeOperation";
+import { peekArgv } from "../../utils/peekArgv";
+import { CompareModal, InvestigationModal } from "./InvestigationModals";
+import { ConnectionSelector } from "./ConnectionSelector";
 import { incrementSequenceNumber } from "../../utils/sequenceNumber";
 import { PeekResultSchema, safeInvoke } from "../../schemas/ipc";
 import type { PeekSource } from "../../types";
 import {
   buildEmptyMessagesParams,
+  getDisplayEntity,
   buildReplayParams,
   buildRepublishSubscriptionDlqParams,
   canManageRulesSelection,
   canReplaySelection,
   canRepublishSelection,
-  getDisplayEntity,
 } from "./toolbarActions";
-import { ConfirmModal, ConnectionSelector, ModeSelector, MoreActionsDropdown, ToolbarButton } from "./ToolbarControls";
+import { ConfirmModal, ModeSelector, MoreActionsDropdown, ToolbarButton } from "./ToolbarControls";
 
 // ─── Toolbar ──────────────────────────────────────────────────────────────────
 
@@ -82,6 +85,8 @@ export function Toolbar() {
   const [peekCount, setPeekCount] = useState(100);
   const [browsing, setBrowsing] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [tool, setTool] = useState<"investigate" | "compare" | null>(null);
+  const canCompare = useAppStore(state => state.connections.length > 1);
   const [confirm, setConfirm] = useState<"receive" | "replay" | "republish" | null>(null);
 
   const hasSelection = explorerSelection.kind !== "none";
@@ -98,7 +103,6 @@ export function Toolbar() {
         ? ("Subscription" as const)
         : ("Queue" as const);
 
-  const displayEntity = getDisplayEntity(explorerSelection);
   const canReplay = canReplaySelection(explorerSelection);
   const canRepublish = canRepublishSelection(explorerSelection);
   const canManageRules = canManageRulesSelection(explorerSelection);
@@ -137,21 +141,7 @@ export function Toolbar() {
     const requestConnId = conn.id;
     const requestGeneration = useAppStore.getState().connectionGeneration;
 
-    // argv format must match the Go worker's peekMessages parser.
-    // count must be a string; include an empty startSequence to match expected arg positions.
-    let argv: string[];
-    if (explorerSelection.kind === "queue") {
-      argv = ["queue", explorerSelection.queueName, String(peekCount), peekMode, ""];
-    } else {
-      argv = [
-        "topic",
-        explorerSelection.topicName,
-        explorerSelection.subscriptionName,
-        String(peekCount),
-        peekMode,
-        "",
-      ];
-    }
+    const argv = peekArgv(explorerSelection, peekCount, peekMode);
 
     addEventLogEntry({
       id: runId,
@@ -216,19 +206,7 @@ export function Toolbar() {
     setLastBrowseError(null);
     setLoadingMore(true);
 
-    const buildArgv = (mode: "normal" | "dlq", startSeq: string): string[] => {
-      if (explorerSelection.kind === "queue") {
-        return ["queue", explorerSelection.queueName, String(peekCount), mode, startSeq];
-      }
-      return [
-        "topic",
-        explorerSelection.topicName,
-        explorerSelection.subscriptionName,
-        String(peekCount),
-        mode,
-        startSeq,
-      ];
-    };
+    const buildArgv = (mode: PeekSource, start: string) => peekArgv(explorerSelection, peekCount, mode, start);
 
     const invokeArgs = (argv: string[]) => ({
       argv,
@@ -270,89 +248,37 @@ export function Toolbar() {
     }
   };
 
-  // ── Receive (destructive empty) ────────────────────────────────────────────
-  const handleReceiveConfirm = async () => {
-    if (!conn || explorerSelection.kind === "none" || !entityName) return;
-    setConfirm(null);
-
-    const runId = crypto.randomUUID();
-    const namespace = extractNamespace(conn.connectionString);
-
-    addEventLogEntry({
-      id: runId,
-      time: new Date().toISOString(),
-      namespace,
-      entity: displayEntity ?? entityName,
-      entityType,
-      operation: "Receive",
-      status: "running",
-    });
-
+  const buildConfirmation = () => {
+    if (!conn || !confirm) return null;
+    const options = () => ({ runId: crypto.randomUUID() });
+    if (confirm === "republish") {
+      const params = buildRepublishSubscriptionDlqParams(explorerSelection, conn.id);
+      if (!params) return null;
+      const { entity, scope } = describeOperation("republish_subscription_dlq", params);
+      return {
+        entity,
+        message: t("explorer.toolbar.confirmRepublish", { entity, topic: scope.destination }),
+        run: () => executeOperation(runOperation, "republish_subscription_dlq", params, options()),
+      };
+    }
+    if (confirm === "replay") {
+      const params = buildReplayParams(explorerSelection, conn.id);
+      if (!params) return null;
+      const { entity } = describeOperation("move_messages", params);
+      return {
+        entity, message: t("explorer.toolbar.confirmReplay", { entity }),
+        run: () => executeOperation(runOperation, "move_messages", params, options()),
+      };
+    }
     const params = buildEmptyMessagesParams(explorerSelection, peekMode, conn.id);
-    if (!params) return;
-    try {
-      const { exitCode, errorMessage } = await runOperation("empty_messages", params, { runId });
-      updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-    } catch (error) {
-      updateEventLogEntry(runId, "error", String(error));
-    }
+    if (!params) return null;
+    const { entity, scope } = describeOperation("empty_messages", params);
+    return {
+      entity, message: t("explorer.toolbar.confirmReceive", { entity, mode: scope.mode }),
+      run: () => executeOperation(runOperation, "empty_messages", params, options()),
+    };
   };
-
-  // ── Replay (DLQ → main) ────────────────────────────────────────────────────
-  const handleReplayConfirm = async () => {
-    if (!conn || explorerSelection.kind !== "queue") return;
-    setConfirm(null);
-
-    const runId = crypto.randomUUID();
-    const namespace = extractNamespace(conn.connectionString);
-
-    addEventLogEntry({
-      id: runId,
-      time: new Date().toISOString(),
-      namespace,
-      entity: displayEntity ?? explorerSelection.queueName,
-      entityType,
-      operation: "Replay",
-      status: "running",
-    });
-
-    const params = buildReplayParams(explorerSelection, conn.id);
-    if (!params) return;
-    try {
-      const { exitCode, errorMessage } = await runOperation("move_messages", params, { runId });
-      updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-    } catch (error) {
-      updateEventLogEntry(runId, "error", String(error));
-    }
-  };
-
-  // ── Republish subscription DLQ → topic ────────────────────────────────────
-  const handleRepublishConfirm = async () => {
-    if (!conn || explorerSelection.kind !== "subscription") return;
-    setConfirm(null);
-
-    const runId = crypto.randomUUID();
-    const namespace = extractNamespace(conn.connectionString);
-
-    addEventLogEntry({
-      id: runId,
-      time: new Date().toISOString(),
-      namespace,
-      entity: `${displayEntity ?? `${explorerSelection.topicName}/${explorerSelection.subscriptionName}`} → ${explorerSelection.topicName}`,
-      entityType,
-      operation: "Republish",
-      status: "running",
-    });
-
-    const params = buildRepublishSubscriptionDlqParams(explorerSelection, conn.id);
-    if (!params) return;
-    try {
-      const { exitCode, errorMessage } = await runOperation("republish_subscription_dlq", params, { runId });
-      updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-    } catch (error) {
-      updateEventLogEntry(runId, "error", String(error));
-    }
-  };
+  const confirmation = buildConfirmation();
 
   const messageBudgetReached = useAppStore((state) => state.messageBudgetReached);
   const loadMoreDisabled = messageBudgetReached || !hasSelection || busy || continuation.length === 0;
@@ -364,20 +290,46 @@ export function Toolbar() {
     : cursorTitles.join(" | ") || t("explorer.toolbar.noSeqAvailable");
 
   return (
-    <header className="relative flex min-h-12 shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-zinc-200 bg-white px-3 py-1.5 dark:border-zinc-700 dark:bg-zinc-900">
+    <header className="relative shrink-0 border-b border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-900">
+      <div className="flex items-center gap-2 px-3 py-2">
+        <ConnectionSelector />
+        {conn?.readOnly && <span title={t("connectionAuth.readOnlyHint")}
+          className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-amber-800 dark:text-amber-300">
+          <Icon name="lock" size={13} />{t("connectionAuth.readOnly")}
+        </span>}
+        <div className="ml-auto flex shrink-0 items-center gap-2">
+          <ToolbarButton label={t("investigations.trace")} icon={<Icon name="search" size={14} />}
+            onClick={() => setTool("investigate")} disabled={!conn} />
+          <ToolbarButton label={t("investigations.compare")} icon={<Icon name="compare" size={15} />}
+            title={t("investigations.compareTitle")} onClick={() => setTool("compare")} disabled={!canCompare} />
+          <button type="button" onClick={() => setIsSettingsModalOpen(true, "connections")}
+            aria-label={t("explorer.settingsModal.title")} title={t("explorer.settingsModal.title")}
+            className="bm-icon-button">
+            <Icon name="settings" size={17} />
+          </button>
+        </div>
+      </div>
       {hasSelection && (
-        <>
+        <div className="flex flex-wrap items-center gap-3 border-t border-zinc-200 bg-zinc-50/70 px-3 py-1.5 dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex min-w-0 flex-1 items-center gap-2 pl-1 text-[13px] font-semibold">
+            <Icon name={explorerSelection.kind === "subscription" ? "subscription" : "queue"} size={15}
+              className="shrink-0 text-azure-700 dark:text-azure-400" />
+            <span className="selectable truncate" title={getDisplayEntity(explorerSelection) ?? undefined}>
+              {getDisplayEntity(explorerSelection)}
+            </span>
+          </div>
           <ModeSelector value={peekMode} onChange={setPeekMode} />
           <label htmlFor={countInputId} className="flex items-center gap-1.5 text-xs text-zinc-600 dark:text-zinc-300">
-            {t("explorer.toolbar.countLabel")}
+            <span className="max-lg:sr-only">{t("explorer.toolbar.countLabel")}</span>
             <input
               id={countInputId}
+              title={t("explorer.toolbar.countLabel")}
               type="number"
               value={peekCount}
               min={1}
               max={5000}
               onChange={(e) => setPeekCount(Math.max(1, Math.min(5000, Math.trunc(Number(e.target.value)) || 1)))}
-              className="w-16 rounded border border-zinc-300 bg-transparent px-2 py-1.5 text-sm dark:border-zinc-600 dark:text-zinc-200"
+              className="bm-field w-16 px-2 tabular-nums"
             />
           </label>
           <div className="flex flex-wrap items-center gap-1.5">
@@ -411,10 +363,11 @@ export function Toolbar() {
               label={t("explorer.toolbar.send")}
               icon={<Icon name="send" size={14} />}
               onClick={() => setIsSendModalOpen(true)}
-              disabled={busy}
-              title={t("explorer.toolbar.sendTitle")}
+              disabled={busy || conn?.readOnly}
+              title={t(conn?.readOnly ? "connectionAuth.readOnlyHint" : "explorer.toolbar.sendTitle")}
             />
             <MoreActionsDropdown
+              readOnly={conn?.readOnly}
               onMove={() => setIsMoveModalOpen(true)}
               onReceive={() => setConfirm("receive")}
               onReplay={() => setConfirm("replay")}
@@ -426,43 +379,23 @@ export function Toolbar() {
               canManageRules={canManageRules}
             />
           </div>
-        </>
+        </div>
       )}
-      <div className="ml-auto flex items-center gap-2">
-        <ConnectionSelector />
-        <button type="button" onClick={() => setIsSettingsModalOpen(true, "connections")}
-          aria-label={t("explorer.settingsModal.title")} title={t("explorer.settingsModal.title")}
-          className="rounded border border-zinc-300 p-2 text-zinc-500 hover:bg-zinc-100 dark:border-zinc-600 dark:text-zinc-400 dark:hover:bg-zinc-700">
-          <Icon name="settings" size={15} />
-        </button>
-      </div>
 
-      {/* Confirm modals */}
-      {confirm === "receive" && (
+      {tool === "investigate" && <InvestigationModal onClose={() => setTool(null)} />}
+      {tool === "compare" && <CompareModal onClose={() => setTool(null)} />}
+      {confirmation && confirm && (
         <ConfirmModal
-          title={t("explorer.toolbar.receive")}
-          message={t("explorer.toolbar.confirmReceive", { entity: displayEntity, mode: peekMode })}
-          danger
-          onConfirm={() => void handleReceiveConfirm()}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
-      {confirm === "replay" && (
-        <ConfirmModal
-          title={t("explorer.toolbar.replay")}
-          message={t("explorer.toolbar.confirmReplay", { entity: displayEntity })}
-          onConfirm={() => void handleReplayConfirm()}
-          onCancel={() => setConfirm(null)}
-        />
-      )}
-      {confirm === "republish" && (
-        <ConfirmModal
-          title={t("explorer.toolbar.republish")}
-          message={t("explorer.toolbar.confirmRepublish", {
-            entity: displayEntity,
-            topic: explorerSelection.kind === "subscription" ? explorerSelection.topicName : undefined,
-          })}
-          onConfirm={() => void handleRepublishConfirm()}
+          title={t(`explorer.toolbar.${confirm}`)}
+          message={confirmation.message}
+          connection={conn}
+          target={confirmation.entity}
+          danger={confirm === "receive"}
+          disabled={busy}
+          onConfirm={() => {
+            setConfirm(null);
+            void confirmation.run().catch(error => setLastBrowseError(String(error)));
+          }}
           onCancel={() => setConfirm(null)}
         />
       )}

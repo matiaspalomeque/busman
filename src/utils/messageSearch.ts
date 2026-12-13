@@ -1,5 +1,7 @@
 import type { PeekedMessage } from "../types";
 import { bodyString, formatBodyJson } from "./messageBody";
+import { compileAdvancedFilter, type MessageFilters } from "./advancedFilters";
+export { exactMessageFilter, type MessageFilters } from "./advancedFilters";
 
 type SearchForm = string | { text: string; padding: Uint8Array | Uint32Array; maxIndent: number };
 type SearchText = { raw: string; formatted?: SearchForm; decoded?: SearchForm };
@@ -76,14 +78,15 @@ function matchesBody(message: PeekedMessage, query: ReturnType<typeof bodyQuery>
   return text.raw.includes("\\") && matchesFormat("decoded");
 }
 
-export interface MessageFilters { messageId: string; deadLetterReason: string; deadLetterErrorDescription: string; body: string }
 export function filterMessages(messages: PeekedMessage[], filters: MessageFilters): PeekedMessage[] {
   const id = filters.messageId.toLowerCase(), reason = filters.deadLetterReason.toLowerCase();
   const description = filters.deadLetterErrorDescription.toLowerCase(), body = filters.body.toLowerCase();
-  if (!id && !reason && !description && !body) return messages;
+  const advanced = filters.advanced?.conditions.length ? compileAdvancedFilter(filters.advanced) : null;
+  if (!id && !reason && !description && !body && !advanced) return messages;
   const query = body ? bodyQuery(body) : null;
   return messages.filter((message) => (!id || (message.messageId ?? "").toLowerCase().includes(id))
     && (!reason || (message.deadLetterReason ?? "").toLowerCase().includes(reason))
     && (!description || (message.deadLetterErrorDescription ?? "").toLowerCase().includes(description))
-    && (!query || matchesBody(message, query)));
+    && (!query || matchesBody(message, query))
+    && (!advanced || advanced(message)));
 }

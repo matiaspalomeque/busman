@@ -5,7 +5,8 @@ import { useCallback } from "react";
 import { useAppStore } from "../store/appStore";
 import type { ScriptOutputEvent, ScriptProgressEvent, ScriptDoneEvent } from "../types";
 import { logHandledError } from "../utils/logging";
-import { replaySourceKey } from "../utils/messageOperation";
+import { checkOperation, describeOperation, type OperationArguments, type OperationCommand } from "../utils/executeOperation";
+import { exitCodeToStatus } from "../utils/exitCode";
 
 // Inactivity is a loss of observation, never proof that broker work stopped.
 export const OPERATION_INACTIVITY_MS = 90_000;
@@ -13,46 +14,24 @@ export const OPERATION_INACTIVITY_MS = 90_000;
 export function useScript() {
   const isRunning = useAppStore((state) => state.isRunning);
   const runOperation = useCallback(async (
-    command: string,
-    params: Record<string, unknown>,
+    command: OperationCommand,
+    params: OperationArguments,
     options?: { scope?: "atomic" | "bulk"; runId?: string },
   ): Promise<{ exitCode: number; errorMessage?: string; result?: unknown; contextCurrent?: boolean }> => {
     const scope = options?.scope ?? "bulk";
     const state = useAppStore.getState();
     const generation = state.connectionGeneration;
-    const destructive = ["move_messages", "empty_messages", "republish_subscription_dlq", "single_message_action"].includes(command);
-    if (destructive && Object.values(state.activeOperationRuns).some((run) => run.phase === "unknown")) {
-      throw new Error("A worker operation has an unknown outcome. Stop it and wait for confirmation before starting conflicting work.");
-    }
-    if (destructive && state.eventLog.some((entry) => entry.status === "unknown" && !entry.reconciledAt && (!entry.scope?.connectionId || entry.scope.connectionId === params.connectionId))) {
-      throw new Error("An earlier operation has an unknown outcome. Check its source and destination, then mark it reviewed in Event Log before retrying.");
-    }
-    if (state.isRunning) throw new Error("An operation is already running");
-    if (scope === "bulk" && (Object.keys(state.pendingMessageOperations).length > 0 || Object.keys(state.activeOperationRuns).length > 0)) {
-      throw new Error("Wait for message operations to finish before starting a bulk operation");
-    }
-    const runId = options?.runId ?? (typeof params.runId === "string" ? params.runId : crypto.randomUUID());
-    const target = scope === "atomic" && params.sequenceNumber != null
-      ? JSON.stringify([params.connectionId, params.queueName, params.topicName, params.subscriptionName, params.isDlq, params.sequenceNumber]) : undefined;
-    if (state.activeOperationRuns[runId] || (target && Object.values(state.activeOperationRuns).some((run) => run.target === target))) {
-      throw new Error("An operation on this message is already running");
-    }
+    const destructive = command !== "peek_messages";
+    const runId = options?.runId ?? params.runId ?? crypto.randomUUID();
+    const target = checkOperation(state, command, params, { scope, runId });
     state.startOperationRun(runId, scope, target);
     if (scope === "bulk") { state.clearOutput(); state.setRunning(true, runId, scope); }
-    state.recordOperationScope(runId, {
-      connectionId: typeof params.connectionId === "string" ? params.connectionId : "",
-      mode: typeof params.mode === "string" ? params.mode : params.isDlq ? "dlq" : "normal",
-      destination: typeof params.destQueue === "string" ? params.destQueue : typeof params.destTopic === "string" ? params.destTopic : "",
-      ...(command === "single_message_action" && params.action === "replay" ? {
-        replaySource: typeof params.queueName === "string" ? replaySourceKey({ kind: "queue", queueName: params.queueName, topicName: null, subscriptionName: null })
-          : typeof params.topicName === "string" && typeof params.subscriptionName === "string"
-            ? replaySourceKey({ kind: "subscription", topicName: params.topicName, subscriptionName: params.subscriptionName, queueName: null }) : undefined,
-      } : {}),
-    });
+    state.recordOperationScope(runId, describeOperation(command, params).scope);
     let lastCheckpointAt = -Infinity;
     let lastStderrLine = "";
     let settled = false;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
+    let sendTimeout: ReturnType<typeof setTimeout> | undefined;
     const unlisteners: Array<() => void> = [];
     let resolveDone!: (result: ScriptDoneEvent) => void;
     const done = new Promise<ScriptDoneEvent>((resolve) => {
@@ -92,21 +71,43 @@ export function useScript() {
       }));
       unlisteners.push(await listen<ScriptDoneEvent>(`script-done:${runId}`, (event) => resolveDone(event.payload)));
       observe();
+      if (destructive && useAppStore.getState().connectionGeneration !== generation) {
+        throw new Error("Connection changed before dispatch");
+      }
+      if (command === "send_message" && params.deadlineUnixMs !== undefined) {
+        const remaining = params.deadlineUnixMs - Date.now();
+        if (remaining <= 0) throw new Error("Send expired before dispatch");
+        // The broker deadline is final. Allow the worker to close the sender and
+        // client and the host to forward its result before declaring it lost.
+        sendTimeout = setTimeout(() => resolveDone({
+          exitCode: -2, elapsedMs: 0, errorMessage: "Send acknowledgment did not arrive",
+        }), remaining + 15_000);
+      }
       // Command response and event are independent terminal acknowledgments.
       // Never await invoke before the event: the IPC response itself may be lost.
       void invoke<ScriptDoneEvent | undefined>(command, { args: { ...params, runId } }).then((result) => {
         if (result && typeof result.exitCode === "number") resolveDone(result);
+        else if (command === "send_message" || command === "recover_dlq") {
+          resolveDone({ exitCode: -2, elapsedMs: 0, errorMessage: "Missing worker acknowledgment" });
+        }
       }).catch((error: unknown) => {
         if (settled) return;
         const message = String(error);
         logHandledError(`Operation command failed: ${command}`, error, { command, runId, scope });
         state.appendOutputLine(`Error: ${message}`, true, 0);
-        resolveDone({ exitCode: -1, elapsedMs: 0, errorMessage: message });
+        resolveDone({ exitCode: destructive ? -2 : -1, elapsedMs: 0, errorMessage: message });
       });
       const result = await done;
-      if (result.result != null && ["move_messages", "empty_messages", "republish_subscription_dlq", "single_message_action"].includes(command)) {
+      if (destructive && (result.result != null ||
+        (result.exitCode === 0 && (command === "send_message" || command === "recover_dlq")))) {
         const parsed = OperationOutcomeSchema.safeParse(result.result);
-        if (!parsed.success || parsed.data.runId !== runId) {
+        const counts = parsed.data?.counts;
+        const inconsistentSuccess = result.exitCode === 0 && counts && (
+          counts.sendUnconfirmed > 0 || counts.settlementUnconfirmed > 0 ||
+          (command === "send_message" && (counts.sent !== 1 || counts.settled !== 0)) ||
+          (command === "recover_dlq" && (counts.sent !== params.targets?.length || counts.settled !== counts.sent))
+        );
+        if (!parsed.success || parsed.data.runId !== runId || parsed.data.status !== exitCodeToStatus(result.exitCode) || inconsistentSuccess) {
           const errorMessage = "Invalid operation outcome. Reconcile with the broker before retrying.";
           state.updateEventLogEntry(runId, "unknown", errorMessage);
           return { exitCode: -2, errorMessage };
@@ -119,7 +120,8 @@ export function useScript() {
       const targetMatches = selection.kind === "queue" ? params.queueName === selection.queueName
         : selection.kind === "subscription" && params.topicName === selection.topicName && params.subscriptionName === selection.subscriptionName;
       const affectedQueueSelected = selection.kind === "queue" &&
-        (params.sourceQueue === selection.queueName || params.destQueue === selection.queueName);
+        (params.sourceQueue === selection.queueName || params.destQueue === selection.queueName ||
+          (params.entityKind === "queue" && params.entityName === selection.queueName));
       if (destructive && current.connectionGeneration === generation && current.activeConnectionId === params.connectionId &&
         (targetMatches || affectedQueueSelected)) current.refreshEntityProperties();
       return {
@@ -134,6 +136,7 @@ export function useScript() {
       return { exitCode: -1, errorMessage: String(error) };
     } finally {
       clearTimeout(watchdog);
+      clearTimeout(sendTimeout);
       unlisteners.forEach((unlisten) => unlisten());
       state.finishOperationRun(runId);
       if (scope === "bulk" && useAppStore.getState().runId === runId) state.setRunning(false);

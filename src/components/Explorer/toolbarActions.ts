@@ -26,7 +26,7 @@ export function buildEmptyMessagesParams(
   selection: ExplorerSelection,
   mode: QueueMode,
   connectionId: string,
-): Record<string, unknown> | null {
+) {
   if (selection.kind === "none") return null;
 
   if (selection.kind === "queue") {
@@ -48,13 +48,13 @@ export function buildEmptyMessagesParams(
 export function buildReplayParams(
   selection: ExplorerSelection,
   connectionId: string,
-): Record<string, unknown> | null {
+) {
   if (selection.kind !== "queue") return null;
 
   return {
     sourceQueue: selection.queueName,
     destQueue: selection.queueName,
-    mode: "dlq",
+    mode: "dlq" as const,
     connectionId,
   };
 }
@@ -62,7 +62,7 @@ export function buildReplayParams(
 export function buildRepublishSubscriptionDlqParams(
   selection: ExplorerSelection,
   connectionId: string,
-): Record<string, unknown> | null {
+) {
   if (selection.kind !== "subscription") return null;
 
   return {

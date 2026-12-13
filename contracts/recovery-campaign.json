@@ -1,0 +1,12 @@
+{
+  "connectionId": "contract-connection",
+  "runId": "contract-recovery",
+  "queueName": "orders",
+  "scanBudget": 500,
+  "maxMessages": 2,
+  "messagesPerSecond": 5,
+  "targets": [
+    { "sequenceNumber": "9007199254740993", "messageId": "first" },
+    { "sequenceNumber": "9223372036854775807", "sessionId": "session", "state": "deferred" }
+  ]
+}

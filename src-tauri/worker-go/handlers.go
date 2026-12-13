@@ -13,26 +13,7 @@ import (
 	"time"
 
 	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus"
-	"github.com/Azure/azure-sdk-for-go/sdk/messaging/azservicebus/admin"
 )
-
-// ─── Admin client cache ─────────────────────────────────────────────────────
-// Reuses admin.Client instances per connection string to avoid repeated
-// HTTP client + auth token setup on every request.
-
-var adminClientCache sync.Map // map[string]*admin.Client
-
-func getAdminClient(connectionString string) (*admin.Client, error) {
-	if v, ok := adminClientCache.Load(connectionString); ok {
-		return v.(*admin.Client), nil
-	}
-	client, err := admin.NewClientFromConnectionString(connectionString, nil)
-	if err != nil {
-		return nil, fmt.Errorf("admin client error: %w", err)
-	}
-	actual, _ := adminClientCache.LoadOrStore(connectionString, client)
-	return actual.(*admin.Client), nil
-}
 
 // ─── Shared validation / parsing helpers ─────────────────────────────────────
 
@@ -43,14 +24,6 @@ const maxPeekPageMessages = 5000
 
 var entityNameRe = regexp.MustCompile(`^[a-zA-Z0-9._\-/]+$`)
 var sequenceNumberRe = regexp.MustCompile(`^(0|[1-9][0-9]*)$`)
-
-func requireConnectionString(env map[string]string) (string, error) {
-	cs := env["SERVICE_BUS_CONNECTION_STRING"]
-	if cs == "" {
-		return "", fmt.Errorf("SERVICE_BUS_CONNECTION_STRING environment variable is required")
-	}
-	return cs, nil
-}
 
 func validateEntityName(name, label string) error {
 	if name == "" {
@@ -228,7 +201,7 @@ func handleListEntities(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -304,7 +277,7 @@ func handleGetQueueCount(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -343,7 +316,7 @@ func handleGetSubscriptionCount(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -397,7 +370,7 @@ func handleGetEntityCounts(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -417,89 +390,10 @@ func handleGetEntityCounts(raw json.RawMessage) (any, error) {
 		return nil, err
 	}
 
-	type countJobResult struct {
-		queue         *queueCountResult
-		subscriptions []subscriptionCountResult
-		failure       *entityCountError
-	}
-	jobCount := len(p.QueueNames) + len(p.TopicNames)
-	results := make(chan countJobResult, jobCount)
-	sem := make(chan struct{}, 6)
-	var countWg sync.WaitGroup
-
-	for _, queueName := range p.QueueNames {
-		queueName := queueName
-		countWg.Add(1)
-		go func() {
-			defer countWg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			resp, err := adminClient.GetQueueRuntimeProperties(ctx, queueName, nil)
-			if err != nil {
-				results <- countJobResult{failure: &entityCountError{Kind: "queue", Name: queueName, Error: err.Error()}}
-				return
-			}
-			result := queueCountResult{Name: queueName}
-			if resp != nil {
-				result.Active = int64(resp.ActiveMessageCount)
-				result.DLQ = int64(resp.DeadLetterMessageCount)
-			}
-			results <- countJobResult{queue: &result}
-		}()
-	}
-
-	for _, topicName := range p.TopicNames {
-		topicName := topicName
-		countWg.Add(1)
-		go func() {
-			defer countWg.Done()
-			sem <- struct{}{}
-			defer func() { <-sem }()
-			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-			defer cancel()
-			pager := adminClient.NewListSubscriptionsRuntimePropertiesPager(topicName, nil)
-			subs := []subscriptionCountResult{}
-			for pager.More() {
-				page, err := pager.NextPage(ctx)
-				if err != nil {
-					results <- countJobResult{failure: &entityCountError{Kind: "topic", Name: topicName, Error: err.Error()}}
-					return
-				}
-				for _, sub := range page.SubscriptionRuntimeProperties {
-					subs = append(subs, subscriptionCountResult{
-						Topic:        topicName,
-						Subscription: sub.SubscriptionName,
-						Active:       int64(sub.ActiveMessageCount),
-						DLQ:          int64(sub.DeadLetterMessageCount),
-					})
-				}
-			}
-			results <- countJobResult{subscriptions: subs}
-		}()
-	}
-
-	go func() {
-		countWg.Wait()
-		close(results)
-	}()
-
-	result := entityCountsResult{
-		Queues:        []queueCountResult{},
-		Subscriptions: []subscriptionCountResult{},
-		Errors:        []entityCountError{},
-	}
-	for job := range results {
-		if job.queue != nil {
-			result.Queues = append(result.Queues, *job.queue)
-		}
-		result.Subscriptions = append(result.Subscriptions, job.subscriptions...)
-		if job.failure != nil {
-			result.Errors = append(result.Errors, *job.failure)
-		}
-	}
-	return result, nil
+	// Leave time for serialization and delivery within the host's 45-second timeout.
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	return collectEntityCounts(ctx, adminClient, p.QueueNames, p.TopicNames, len(p.QueueNames) >= queuePagingThreshold), nil
 }
 
 // ─── Shared subscription source helpers ──────────────────────────────────────
@@ -609,8 +503,8 @@ func (r *sessionLockRenewer) stop() error {
 	return r.currentError()
 }
 
-func sourceRequiresSession(ctx context.Context, connectionString, queueName string, source subscriptionSource) (bool, error) {
-	adminClient, err := getAdminClient(connectionString)
+func sourceRequiresSession(ctx context.Context, connection busConnection, queueName string, source subscriptionSource) (bool, error) {
+	adminClient, err := getAdminClient(connection)
 	if err != nil {
 		return false, err
 	}

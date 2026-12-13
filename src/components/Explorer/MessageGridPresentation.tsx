@@ -1,7 +1,9 @@
 import { type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isTauriRuntime } from "../../utils/logging";
+import { ConnectionList } from "./ConnectionSelector";
 import { Icon } from "../Common/Icon";
+import type { MessageFilters } from "../../utils/messageSearch";
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -25,7 +27,7 @@ export function formatTime(iso: string | null | undefined): string {
 // ─── Column filter row ────────────────────────────────────────────────────────
 
 interface FilterRowProps {
-  filters: Record<string, string>;
+  filters: MessageFilters;
   visibleFilters: Set<string>;
   onChange: (key: string, value: string) => void;
 }
@@ -66,26 +68,29 @@ interface BodyFilterBarProps {
 export function BodyFilterBar({ value, onChange, rightSlot }: BodyFilterBarProps) {
   const { t } = useTranslation();
   return (
-    <div className="flex flex-wrap items-center gap-2 px-3 py-2 border-b border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60">
-      <input
-        type="text"
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        placeholder={t("explorer.grid.searchBody")}
-        aria-label={t("explorer.grid.searchBody")}
-        className="min-w-24 flex-1 text-xs px-2 py-1 rounded border border-zinc-200 dark:border-zinc-600 bg-white dark:bg-zinc-900 focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-200"
-      />
-      {value && (
-        <button
-          type="button"
-          onClick={() => onChange("")}
-          aria-label={t("explorer.grid.clearBodyFilter")}
-          title={t("explorer.grid.clearBodyFilter")}
-          className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200 text-xs focus:outline-none focus:ring-1 focus:ring-azure-primary rounded"
-        >
-          ✕
-        </button>
-      )}
+    <div className="flex flex-wrap items-center gap-2 border-b border-zinc-200 px-3 py-2 dark:border-zinc-700">
+      <div className="relative min-w-32 flex-1">
+        <Icon name="search" size={14} className="pointer-events-none absolute left-2 top-1/2 -translate-y-1/2 text-zinc-500 dark:text-zinc-400" />
+        <input
+          type="text"
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          placeholder={t("explorer.grid.searchBody")}
+          aria-label={t("explorer.grid.searchBody")}
+          className="bm-field min-h-7 w-full px-7 py-1"
+        />
+        {value && (
+          <button
+            type="button"
+            onClick={() => onChange("")}
+            aria-label={t("explorer.grid.clearBodyFilter")}
+            title={t("explorer.grid.clearBodyFilter")}
+            className="absolute inset-y-0 right-0 flex w-7 items-center justify-center rounded text-zinc-500 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-white"
+          >
+            <Icon name="close" size={13} />
+          </button>
+        )}
+      </div>
       {rightSlot}
     </div>
   );
@@ -125,7 +130,7 @@ export function ColHeader({
     <th
       scope="col"
       aria-sort={isSorted ? (sortDirection === "asc" ? "ascending" : "descending") : undefined}
-      className="px-3 py-2.5 text-left text-xs font-medium text-zinc-500 dark:text-zinc-400 border-b border-zinc-200 dark:border-zinc-700"
+      className="px-3 py-2 text-left text-[11px] font-semibold text-zinc-600 dark:text-zinc-300 border-b border-zinc-200 dark:border-zinc-700"
     >
       <div className="flex items-center gap-1">
         <span
@@ -184,12 +189,12 @@ export function EmptyState({ message, icon = "search" }: { message: string; icon
     <tr>
       <td colSpan={5} className="px-4 py-16 text-center">
         <div className="flex flex-col items-center justify-center gap-4 animate-fade-in">
-          <div className="w-16 h-16 rounded-full bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
-            <Icon name={icon} size={32} className="text-zinc-300 dark:text-zinc-600" />
+          <div className="w-12 h-12 rounded-xl bg-zinc-100 dark:bg-zinc-800 flex items-center justify-center">
+            <Icon name={icon} size={22} className="text-zinc-500 dark:text-zinc-400" />
           </div>
           <div className="space-y-1">
             <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">{message}</p>
-            <p className="text-xs text-zinc-400 dark:text-zinc-500">{t("explorer.grid.emptyHint")}</p>
+            <p className="bm-muted">{t("explorer.grid.emptyHint")}</p>
           </div>
         </div>
       </td>
@@ -204,15 +209,30 @@ export function FirstRunState({ hasConnections, hasActiveConnection, onManageCon
 }) {
   const { t } = useTranslation();
   const browserPreview = !hasConnections && !isTauriRuntime();
-  const title = browserPreview ? "browserPreview" : hasActiveConnection ? "emptySelectEntity" : hasConnections ? "emptySelectConnection" : "emptyNoConnection";
+  if (hasConnections && !hasActiveConnection) {
+    return (
+      <div className="flex min-h-0 flex-1 overflow-y-auto bg-zinc-50/60 px-8 py-6 dark:bg-zinc-950/30">
+        <div className="m-auto w-full max-w-lg">
+          <h2 className="text-xl font-semibold tracking-tight">{t("explorer.grid.emptySelectConnection")}</h2>
+          <p className="mb-5 mt-1 text-[13px] text-zinc-600 dark:text-zinc-400">{t("explorer.grid.emptySelectConnectionHint")}</p>
+          <ConnectionList />
+          <button type="button" onClick={onManageConnections}
+            className="mt-3 flex items-center gap-1.5 rounded px-1 py-1.5 text-xs font-medium text-azure-700 hover:underline dark:text-azure-300">
+            <Icon name="settings" size={14} />{t("explorer.connectionsModal.title")}
+          </button>
+        </div>
+      </div>
+    );
+  }
+  const title = browserPreview ? "browserPreview" : hasActiveConnection ? "emptySelectEntity" : "emptyNoConnection";
   return (
     <div className="flex flex-1 items-center justify-center px-6 py-10 text-center">
       <div className="flex max-w-sm flex-col items-center gap-4">
-        <div className="flex h-16 w-16 items-center justify-center rounded-full bg-azure-primary/10 text-azure-primary">
-          <Icon name="server" size={30} />
+        <div className="flex size-12 items-center justify-center rounded-xl border border-azure-100 bg-azure-50 text-azure-700 dark:border-azure-900 dark:bg-azure-900/30 dark:text-azure-300">
+          <Icon name={hasActiveConnection ? "queue" : "server"} size={23} />
         </div>
         <div className="space-y-1">
-          <h2 className="text-base font-semibold text-zinc-800 dark:text-zinc-100">
+          <h2 className="text-lg font-semibold tracking-tight text-zinc-800 dark:text-zinc-100">
             {t(`explorer.grid.${title}`)}
           </h2>
           <p className="text-sm text-zinc-600 dark:text-zinc-300">
@@ -222,7 +242,7 @@ export function FirstRunState({ hasConnections, hasActiveConnection, onManageCon
         {!hasConnections && !browserPreview && <button
           type="button"
           onClick={onManageConnections}
-          className="min-h-11 rounded-lg bg-azure-primary px-4 py-2 text-sm font-semibold text-white shadow-sm hover:bg-azure-600 focus:outline-none focus:ring-2 focus:ring-azure-primary focus:ring-offset-2 dark:focus:ring-offset-zinc-900"
+          className="bm-primary min-h-9"
         >
           {t("explorer.grid.addConnection")}
         </button>}

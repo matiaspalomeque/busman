@@ -29,7 +29,7 @@ func handleCreateQueue(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func handleCreateTopic(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +147,7 @@ func handleCreateSubscription(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func handleDeleteQueue(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -236,7 +236,7 @@ func handleDeleteTopic(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -271,7 +271,7 @@ func handleDeleteSubscription(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +296,54 @@ func handleDeleteSubscription(raw json.RawMessage) (any, error) {
 	return map[string]bool{"deleted": true}, nil
 }
 
-// ─── getQueueProperties ─────────────────────────────────────────────────────
+// ─── Entity settings ────────────────────────────────────────────────────────
+
+func handleGetTopicProperties(raw json.RawMessage) (any, error) {
+	var p struct {
+		Env       map[string]string `json:"env"`
+		TopicName string            `json:"topicName"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return nil, fmt.Errorf("invalid params: %w", err)
+	}
+	if err := validateEntityName(p.TopicName, "Topic"); err != nil {
+		return nil, err
+	}
+	cs, err := requireConnection(p.Env)
+	if err != nil {
+		return nil, err
+	}
+	client, err := getAdminClient(cs)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), adminTimeout)
+	defer cancel()
+	topic, err := client.GetTopic(ctx, p.TopicName, nil)
+	if err != nil {
+		return nil, fmt.Errorf("get topic properties: %w", err)
+	}
+	if topic == nil {
+		return nil, fmt.Errorf("missing topic properties")
+	}
+	return topicSettings(topic.TopicProperties), nil
+}
+
+// Keep credentials, authorization rules and volatile counters outside the comparison.
+func topicSettings(tp admin.TopicProperties) map[string]any {
+	return map[string]any{
+		"maxSizeInMegabytes":                  derefInt32(tp.MaxSizeInMegabytes),
+		"maxMessageSizeInKilobytes":           derefInt64(tp.MaxMessageSizeInKilobytes),
+		"requiresDuplicateDetection":          derefBool(tp.RequiresDuplicateDetection),
+		"duplicateDetectionHistoryTimeWindow": derefString(tp.DuplicateDetectionHistoryTimeWindow),
+		"defaultMessageTimeToLive":            derefString(tp.DefaultMessageTimeToLive),
+		"enablePartitioning":                  derefBool(tp.EnablePartitioning),
+		"enableBatchedOperations":             derefBool(tp.EnableBatchedOperations),
+		"supportOrdering":                     derefBool(tp.SupportOrdering),
+		"status":                              derefStatus(tp.Status),
+		"autoDeleteOnIdle":                    derefString(tp.AutoDeleteOnIdle),
+	}
+}
 
 func handleGetQueueProperties(raw json.RawMessage) (any, error) {
 	var p struct {
@@ -306,7 +353,7 @@ func handleGetQueueProperties(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -347,21 +394,22 @@ func handleGetQueueProperties(raw json.RawMessage) (any, error) {
 	rp := runtimeResp
 
 	return map[string]any{
-		"name":                             p.QueueName,
-		"lockDuration":                     derefString(qp.LockDuration),
-		"maxSizeInMegabytes":               derefInt32(qp.MaxSizeInMegabytes),
-		"requiresDuplicateDetection":       derefBool(qp.RequiresDuplicateDetection),
-		"requiresSession":                  derefBool(qp.RequiresSession),
-		"defaultMessageTimeToLive":         derefString(qp.DefaultMessageTimeToLive),
-		"deadLetteringOnMessageExpiration": derefBool(qp.DeadLetteringOnMessageExpiration),
-		"maxDeliveryCount":                 derefInt32(qp.MaxDeliveryCount),
-		"enablePartitioning":               derefBool(qp.EnablePartitioning),
-		"enableBatchedOperations":          derefBool(qp.EnableBatchedOperations),
-		"status":                           derefStatus(qp.Status),
-		"autoDeleteOnIdle":                 derefString(qp.AutoDeleteOnIdle),
-		"forwardTo":                        derefString(qp.ForwardTo),
-		"forwardDeadLetteredMessagesTo":    derefString(qp.ForwardDeadLetteredMessagesTo),
-		"maxMessageSizeInKilobytes":        derefInt64(qp.MaxMessageSizeInKilobytes),
+		"name":                                p.QueueName,
+		"lockDuration":                        derefString(qp.LockDuration),
+		"maxSizeInMegabytes":                  derefInt32(qp.MaxSizeInMegabytes),
+		"requiresDuplicateDetection":          derefBool(qp.RequiresDuplicateDetection),
+		"duplicateDetectionHistoryTimeWindow": derefString(qp.DuplicateDetectionHistoryTimeWindow),
+		"requiresSession":                     derefBool(qp.RequiresSession),
+		"defaultMessageTimeToLive":            derefString(qp.DefaultMessageTimeToLive),
+		"deadLetteringOnMessageExpiration":    derefBool(qp.DeadLetteringOnMessageExpiration),
+		"maxDeliveryCount":                    derefInt32(qp.MaxDeliveryCount),
+		"enablePartitioning":                  derefBool(qp.EnablePartitioning),
+		"enableBatchedOperations":             derefBool(qp.EnableBatchedOperations),
+		"status":                              derefStatus(qp.Status),
+		"autoDeleteOnIdle":                    derefString(qp.AutoDeleteOnIdle),
+		"forwardTo":                           derefString(qp.ForwardTo),
+		"forwardDeadLetteredMessagesTo":       derefString(qp.ForwardDeadLetteredMessagesTo),
+		"maxMessageSizeInKilobytes":           derefInt64(qp.MaxMessageSizeInKilobytes),
 		// Runtime
 		"sizeInBytes":                    rp.SizeInBytes,
 		"createdAt":                      rp.CreatedAt.Format(time.RFC3339),
@@ -387,7 +435,7 @@ func handleGetSubscriptionProperties(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -533,7 +581,7 @@ func handleListSubscriptionRules(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -583,7 +631,7 @@ func handleCreateSubscriptionRule(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -613,7 +661,7 @@ func handleUpdateSubscriptionRule(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -643,7 +691,7 @@ func handleDeleteSubscriptionRule(raw json.RawMessage) (any, error) {
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}

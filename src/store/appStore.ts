@@ -1,24 +1,23 @@
+import { createCountSlice, SUBSCRIPTION_KEY_SEP, type CountSlice } from "./countSlice";
 import { createOperationSlice, type OperationSlice } from "./operationSlice";
-import { createMessageSlice, messageBytes, observeReplayReturns, type MessageSlice } from "./messageSlice";
-import { loadOperationJournal, saveOperationJournal } from "./operationJournal";
-import type { OperationCounts, OperationOutcome } from "../schemas/operation";
+import { createMessageSlice, messageBytes, type MessageSlice } from "./messageSlice";
+import { saveOperationJournal } from "./operationJournal";
+import { createJournalSlice, type JournalSlice } from "./journalSlice";
 import { create } from "zustand";
 import { immer } from "zustand/middleware/immer";
 import type {
   Connection,
   EntityProperties,
-  EventLogEntry,
   ExplorerSelection,
   NavPage,
   PeekedMessage,
   QueueMode,
   SendMessageDraft,
 } from "../types";
-import { logHandledError } from "../utils/logging";
 import { messageOperationKey, type MessageOperation } from "../utils/messageOperation";
+import type { MessageFilters } from "../utils/messageSearch";
 
-/** Internal key separator for subscription store entries: "topic\0subscription". */
-export const SUBSCRIPTION_KEY_SEP = "\0";
+export { SUBSCRIPTION_KEY_SEP };
 
 export type SettingsTab = "connections" | "appearance" | "autoRefresh" | "notifications";
 
@@ -31,7 +30,7 @@ export interface PendingMessageOperation {
 /** Timer handle for the changedEntities auto-clear. Module-scoped since the store is a singleton. */
 let changedEntitiesTimer: ReturnType<typeof setTimeout> | null = null;
 
-export interface AppState extends MessageSlice, OperationSlice {
+export interface AppState extends MessageSlice, OperationSlice, JournalSlice, CountSlice {
   // Connections
   connections: Connection[];
   activeConnectionId: string | null;
@@ -49,12 +48,6 @@ export interface AppState extends MessageSlice, OperationSlice {
   entitiesLoading: boolean;
   entitiesError: string | null;
 
-  // Message counts per entity (loaded progressively in parallel after entity list)
-  queueCounts: Record<string, { active: number; dlq: number }>;
-  subscriptionCounts: Record<string, { active: number; dlq: number }>;
-  entityCountsLoading: number; // number of in-flight per-entity count requests
-  countRefresh: Record<string, { requestId: number; updatedAt?: string; error?: string }>;
-
   // Entity properties (configuration + runtime details for selected entity)
   entityProperties: EntityProperties | null;
   entityPropertiesLoading: boolean;
@@ -68,21 +61,9 @@ export interface AppState extends MessageSlice, OperationSlice {
   lastBrowseError: string | null;
   treeFilter: string;
   selectedMessage: PeekedMessage | null;
-  gridFilters: {
-    messageId: string;
-    deadLetterReason: string;
-    deadLetterErrorDescription: string;
-    body: string;
-  };
+  gridFilters: MessageFilters;
   gridPage: number;
   gridPageSize: number;
-  eventLog: EventLogEntry[];
-  clearEventLog: () => void;
-  journalError: string | null;
-  reconcileOperation: (id: string) => void;
-  recordOperationCheckpoint: (id: string, counts: OperationCounts) => void;
-  recordOperationOutcome: (id: string, outcome: OperationOutcome) => void;
-  recordOperationScope: (id: string, scope: NonNullable<EventLogEntry["scope"]>) => void;
   isInsightsPanelOpen: boolean;
   isSendModalOpen: boolean;
   isMoveModalOpen: boolean;
@@ -134,7 +115,6 @@ export interface AppState extends MessageSlice, OperationSlice {
   setConnections: (connections: Connection[], changedCredentialId?: string) => void;
   setActiveConnectionId: (id: string | null) => void;
   setPeekMode: (mode: QueueMode) => void;
-  setCountRefresh: (key: string, status: { requestId: number; updatedAt?: string; error?: string }) => void;
   setCurrentPage: (page: NavPage) => void;
   setExplorerQueue: (queueName: string) => void;
   setExplorerSubscription: (topicName: string, subscriptionName: string) => void;
@@ -143,13 +123,6 @@ export interface AppState extends MessageSlice, OperationSlice {
   setEntities: (entities: { queues: string[]; topics: Record<string, string[]> } | null) => void;
   setEntitiesLoading: (loading: boolean) => void;
   setEntitiesError: (error: string | null) => void;
-  batchSetCounts: (
-    queues: { name: string; active: number; dlq: number }[],
-    subscriptions: { topic: string; subscription: string; active: number; dlq: number }[]
-  ) => void;
-  clearEntityCounts: () => void;
-  incrementCountsLoading: (n?: number) => void;
-  decrementCountsLoading: () => void;
   setEntityPropertiesState: (props: EntityProperties | null, loading: boolean, error: string | null) => void;
   refreshEntityProperties: () => void;
   removeEntity: (type: "queue" | "topic" | "subscription", name: string, topicName?: string) => void;
@@ -160,11 +133,10 @@ export interface AppState extends MessageSlice, OperationSlice {
     key: "messageId" | "deadLetterReason" | "deadLetterErrorDescription" | "body",
     value: string
   ) => void;
+  setGridFilters: (filters: MessageFilters) => void;
   clearGridFilters: () => void;
   setGridPage: (page: number) => void;
   setGridPageSize: (size: number) => void;
-  addEventLogEntry: (entry: EventLogEntry) => void;
-  updateEventLogEntry: (id: string, status: "success" | "error" | "stopped" | "unknown", errorMessage?: string) => void;
   setLastBrowseError: (err: string | null) => void;
   setIsInsightsPanelOpen: (open: boolean) => void;
   setIsSendModalOpen: (open: boolean) => void;
@@ -214,9 +186,8 @@ function resetGridState(state: AppState): void {
   state.entityPropertiesError = null;
   state.isInsightsPanelOpen = false;
   state.pendingMessageOperations = {};
+  state.messageContextMenu = null;
 }
-
-const initialJournal = loadOperationJournal();
 
 export const useAppStore = create<AppState>()(
   immer((set, get, api) => ({
@@ -231,15 +202,13 @@ export const useAppStore = create<AppState>()(
       subscriptionName: null,
     },
     ...createOperationSlice(set, get, api),
+    ...createJournalSlice(set, get, api),
+    ...createCountSlice(set, get, api),
     ...createMessageSlice(set, get, api),
     workerAvailable: null,
     entities: null,
     entitiesLoading: false,
     entitiesError: null,
-    queueCounts: {},
-    subscriptionCounts: {},
-    entityCountsLoading: 0,
-    countRefresh: {},
     entityProperties: null,
     entityPropertiesLoading: false,
     entityPropertiesError: null,
@@ -251,8 +220,6 @@ export const useAppStore = create<AppState>()(
     gridFilters: { messageId: "", deadLetterReason: "", deadLetterErrorDescription: "", body: "" },
     gridPage: 1,
     gridPageSize: 100,
-    eventLog: initialJournal.entries,
-    journalError: initialJournal.error,
     isInsightsPanelOpen: false,
     isSendModalOpen: false,
     isMoveModalOpen: false,
@@ -341,7 +308,9 @@ export const useAppStore = create<AppState>()(
       const previous = previousConnections.find((connection) => connection.id === activeConnectionId);
       const replacement = connections.find((connection) => connection.id === activeConnectionId);
       const scopeChanged = activeConnectionId !== null && (
-        !replacement || activeConnectionId === changedCredentialId || previous?.connectionString !== replacement.connectionString
+        !replacement || activeConnectionId === changedCredentialId || previous?.connectionString !== replacement.connectionString ||
+        (previous?.authMode ?? "sas") !== (replacement.authMode ?? "sas") || !!previous?.readOnly !== !!replacement.readOnly ||
+        previous?.environment !== replacement.environment
       );
       set((state) => {
         state.connections = [...connections].sort((a, b) =>
@@ -357,6 +326,12 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         state.connectionGeneration += 1;
         state.activeConnectionId = id;
+        state.singleMessageMoveTarget = null;
+        state.deleteEntityTarget = null;
+        state.isSendModalOpen = false;
+        state.sendDraft = null;
+        state.isMoveModalOpen = false;
+        state.isCreateEntityModalOpen = false;
         // Clear cached entities when connection changes
         state.entities = null;
         state.entitiesError = null;
@@ -412,8 +387,6 @@ export const useAppStore = create<AppState>()(
       }),
 
     setPeekMode: (mode) => set((state) => { state.peekMode = mode; }),
-    setCountRefresh: (key, status) => set((state) => { state.countRefresh[key] = status; }),
-
     setCurrentPage: (page) =>
       set((state) => {
         state.currentPage = page;
@@ -483,40 +456,6 @@ export const useAppStore = create<AppState>()(
         state.entitiesError = error;
       }),
 
-    batchSetCounts: (queues, subscriptions) =>
-      set((state) => {
-        for (const q of queues) {
-          const existing = state.queueCounts[q.name];
-          if (!existing || existing.active !== q.active || existing.dlq !== q.dlq) {
-            state.queueCounts[q.name] = { active: q.active, dlq: q.dlq };
-          }
-        }
-        for (const s of subscriptions) {
-          const key = `${s.topic}${SUBSCRIPTION_KEY_SEP}${s.subscription}`;
-          const existing = state.subscriptionCounts[key];
-          if (!existing || existing.active !== s.active || existing.dlq !== s.dlq) {
-            state.subscriptionCounts[key] = { active: s.active, dlq: s.dlq };
-          }
-        }
-      }),
-
-    clearEntityCounts: () =>
-      set((state) => {
-        state.queueCounts = {};
-        state.subscriptionCounts = {};
-        state.entityCountsLoading = 0;
-      }),
-
-    incrementCountsLoading: (n = 1) =>
-      set((state) => {
-        state.entityCountsLoading += n;
-      }),
-
-    decrementCountsLoading: () =>
-      set((state) => {
-        state.entityCountsLoading = Math.max(0, state.entityCountsLoading - 1);
-      }),
-
     setEntityPropertiesState: (props, loading, error) =>
       set((state) => {
         state.entityProperties = props;
@@ -582,6 +521,13 @@ export const useAppStore = create<AppState>()(
         state.gridPage = 1;
       }),
 
+    setGridFilters: (filters) =>
+      set((state) => {
+        state.gridFilters = filters;
+        state.gridPage = 1;
+        state.selectedMessage = null;
+      }),
+
     clearGridFilters: () =>
       set((state) => {
         state.gridFilters = { messageId: "", deadLetterReason: "", deadLetterErrorDescription: "", body: "" };
@@ -597,56 +543,6 @@ export const useAppStore = create<AppState>()(
       set((state) => {
         state.gridPageSize = size;
         state.gridPage = 1;
-      }),
-
-    clearEventLog: () => set((state) => {
-      if (state.isRunning || state.eventLog.some((entry) => entry.status === "running" || (entry.status === "unknown" && !entry.reconciledAt))) return;
-      state.eventLog = [];
-    }),
-    reconcileOperation: (id) => set((state) => {
-      const entry = state.eventLog.find((entry) => entry.id === id);
-      if (entry?.status === "unknown") entry.reconciledAt = new Date().toISOString();
-    }),
-    recordOperationCheckpoint: (id, counts) => set((state) => {
-      const entry = state.eventLog.find((entry) => entry.id === id);
-      if (entry) entry.checkpoint = { at: new Date().toISOString(), counts };
-    }),
-    recordOperationOutcome: (id, outcome) => set((state) => {
-      const entry = state.eventLog.find((entry) => entry.id === id);
-      if (entry) { entry.outcome = outcome; entry.status = outcome.status; }
-      observeReplayReturns(state, state.peekMessages);
-    }),
-    recordOperationScope: (id, scope) => set((state) => {
-      const entry = state.eventLog.find((entry) => entry.id === id);
-      if (entry) entry.scope = scope;
-    }),
-
-    addEventLogEntry: (entry) =>
-      set((state) => {
-        state.eventLog.unshift(entry);
-        if (state.eventLog.length > 500) {
-          state.eventLog.length = 500;
-        }
-      }),
-
-    updateEventLogEntry: (id, status, errorMessage) =>
-      set((state) => {
-        const entry = state.eventLog.find((e) => e.id === id);
-        if (entry) {
-          entry.status = status;
-          if (status === "success") observeReplayReturns(state, state.peekMessages);
-          if (errorMessage) entry.errorMessage = errorMessage;
-          if (status === "error") {
-            logHandledError(`Operation failed: ${entry.operation}`, errorMessage ?? "Unknown error", {
-              eventLogId: id,
-              namespace: entry.namespace,
-              entity: entry.entity,
-              entityType: entry.entityType,
-              operation: entry.operation,
-              time: entry.time,
-            });
-          }
-        }
       }),
 
     setLastBrowseError: (err) =>

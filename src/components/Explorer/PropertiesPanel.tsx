@@ -6,18 +6,22 @@ import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { useResizable } from "../../hooks/useResizable";
 import { formatTimestamp as formatTime } from "./entityDetailsFormat";
 import { useScript } from "../../hooks/useScript";
-import { addSingleMessageActionMetadata, findMessageReplay, isDeadLetterMessage, messageOperationKey } from "../../utils/messageOperation";
+import { findMessageReplay, isDeadLetterMessage, messageOperationKey } from "../../utils/messageOperation";
 import { ReplayFeedback } from "./ReplayFeedback";
 import { isCanonicalSequenceNumber } from "../../utils/sequenceNumber";
-import { extractNamespace } from "../../utils/connection";
-import { exitCodeToStatus } from "../../utils/exitCode";
+import { executeSingleMessage } from "../../utils/executeOperation";
+import { getDisplayEntity } from "./toolbarActions";
+import { openResend } from "./messageActions";
+import { InvestigationModal } from "./InvestigationModals";
+import { ConfirmModal } from "./ToolbarControls";
+import { SingleActionDetails, useScanBudget } from "./SingleActionDetails";
 
 // ─── Section header ────────────────────────────────────────────────────────────
 
 function SectionHeader({ label }: { label: string }) {
   return (
     <div className="px-3 py-1.5 bg-zinc-50 dark:bg-zinc-800/60 border-b border-zinc-200 dark:border-zinc-700">
-      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+      <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-400">
         {label}
       </span>
     </div>
@@ -29,7 +33,7 @@ function SectionHeader({ label }: { label: string }) {
 function PropRow({ label, value }: { label: string; value: React.ReactNode }) {
   return (
     <div className="flex flex-col px-3 py-1.5 border-b border-zinc-100 dark:border-zinc-800">
-      <span className="text-[10px] text-zinc-400 dark:text-zinc-500">{label}</span>
+      <span className="bm-muted">{label}</span>
       <span className="text-xs text-azure-dark dark:text-zinc-200 selectable break-words">
         {value}
       </span>
@@ -57,12 +61,17 @@ export function PropertiesPanel() {
     const key = state.selectedMessage && messageOperationKey(state.selectedMessage);
     return key ? state.pendingMessageOperations[key] != null : false;
   });
+  const conn = useAppStore(selectActiveConnection);
+  const selection = useAppStore(state => state.explorerSelection);
+  const [confirm, setConfirm] = useState(false);
+  const [trace, setTrace] = useState(false);
+  const limit = useScanBudget(confirm ? conn?.id : undefined);
   const [resendError, setResendError] = useState<string | null>(null);
   const replayEntry = useAppStore((state) => state.selectedMessage
     ? findMessageReplay(state.eventLog, state.activeConnectionId, state.explorerSelection, state.selectedMessage) : undefined);
   const [tab, setTab] = useState<"body" | "properties" | "failure">("body");
   const [expanded, setExpanded] = useState(false);
-  useEffect(() => { setTab("body"); setExpanded(false); setResendError(null); }, [selectedMessage]);
+  useEffect(() => { setTab("body"); setExpanded(false); setConfirm(false); setTrace(false); setResendError(null); }, [selectedMessage]);
 
   const { widthRef, onPointerDown } = useResizable({
     initialWidth: propertiesPanelWidth,
@@ -76,43 +85,19 @@ export function PropertiesPanel() {
 
   const appProps = selectedMessage.applicationProperties;
 
+  const deadLetter = isDeadLetterMessage(selectedMessage);
+  const disabled = pending || isRunning || !conn || conn.readOnly || selection.kind === "none";
   const handleResend = async () => {
-    const state = useAppStore.getState();
-    const conn = selectActiveConnection(state);
-    const selection = state.explorerSelection;
-    const target = state.selectedMessage;
-    const key = target && messageOperationKey(target);
-    if (!conn || !target || !key || !isCanonicalSequenceNumber(target.sequenceNumber) || selection.kind === "none" || state.isRunning || state.pendingMessageOperations[key]) return;
-
-    const runId = crypto.randomUUID();
-    const params: Record<string, unknown> = {
-      action: "replay", connectionId: conn.id, sequenceNumber: target.sequenceNumber, isDlq: isDeadLetterMessage(target),
-      ...(selection.kind === "queue"
-        ? { queueName: selection.queueName, destQueue: selection.queueName }
-        : { topicName: selection.topicName, subscriptionName: selection.subscriptionName, destTopic: selection.topicName }),
-    };
-    addSingleMessageActionMetadata(params, target);
+    if (disabled || !limit) return;
+    setConfirm(false);
     setResendError(null);
-    state.addEventLogEntry({
-      id: runId, time: new Date().toISOString(), namespace: extractNamespace(conn.connectionString),
-      entity: `${selection.kind === "queue" ? selection.queueName : `${selection.topicName}/${selection.subscriptionName}`} #${target.sequenceNumber}`,
-      entityType: selection.kind === "queue" ? "Queue" : "Subscription", operation: "ReplayMessage", status: "running",
-    });
-    state.startMessageOperation(key, { runId, operation: "ReplayMessage", startedAt: new Date().toISOString() });
-    const showError = (error: string) => {
-      const current = useAppStore.getState();
-      if (current.connectionGeneration === state.connectionGeneration && current.selectedMessage === target) setResendError(error);
-    };
     try {
-      const { exitCode, errorMessage, contextCurrent } = await runOperation("single_message_action", params, { scope: "atomic", runId });
-      state.updateEventLogEntry(runId, exitCodeToStatus(exitCode), errorMessage);
-      if (exitCode === 0 && contextCurrent !== false) state.removePeekedMessageByKey(key);
-      else if (exitCode !== 0) showError(errorMessage ?? t("explorer.properties.resendFailed"));
+      const { exitCode, errorMessage } = await executeSingleMessage(runOperation, selectedMessage, selection, "replay", limit);
+      if (exitCode !== 0 && useAppStore.getState().selectedMessage === selectedMessage) {
+        setResendError(errorMessage ?? t("explorer.properties.resendFailed"));
+      }
     } catch (error) {
-      state.updateEventLogEntry(runId, "error", String(error));
-      showError(String(error));
-    } finally {
-      state.finishMessageOperation(key, runId);
+      if (useAppStore.getState().selectedMessage === selectedMessage) setResendError(String(error));
     }
   };
 
@@ -136,7 +121,7 @@ export function PropertiesPanel() {
 
       <div className="flex items-center justify-between gap-3 px-3 py-2 border-b border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-800/60">
         <div className="min-w-0">
-          <div className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500">
+          <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-600 dark:text-zinc-400">
             {t("explorer.properties.messageDetail")}
           </div>
           <div className="text-xs text-azure-dark dark:text-zinc-200 truncate selectable">
@@ -168,7 +153,7 @@ export function PropertiesPanel() {
           className={`px-3 py-2 text-xs border-b-2 ${tab === value ? "border-azure-primary text-azure-primary" : "border-transparent text-zinc-500"}`}>{t(`explorer.properties.${value}`)}</button>)}
       </div>
       <div role="tabpanel" id={`message-panel-${tab}`} aria-labelledby={`message-tab-${tab}`} className="flex-1 overflow-y-auto min-h-0 flex flex-col">
-        {tab === "body" && <MessageBody key={selectedMessage.messageId ?? selectedMessage.sequenceNumber} body={selectedMessage.body} onExpand={() => setExpanded(true)} />}
+        {tab === "body" && <MessageBody key={selectedMessage.messageId ?? selectedMessage.sequenceNumber} body={selectedMessage.body} binary={selectedMessage.bodyEncoding === "base64"} onExpand={() => setExpanded(true)} />}
         {tab === "failure" && <div>
           <PropRow label={t("explorer.properties.deadLetterReason")} value={selectedMessage.deadLetterReason || t("explorer.properties.noFailure")} />
           <PropRow label={t("explorer.properties.deadLetterDescription")} value={selectedMessage.deadLetterErrorDescription || "—"} />
@@ -188,7 +173,10 @@ export function PropertiesPanel() {
             <PropRow label={t("explorer.properties.contentType")} value={selectedMessage.contentType} />
           )}
           {selectedMessage.correlationId && (
-            <PropRow label={t("explorer.properties.correlationId")} value={selectedMessage.correlationId} />
+            <PropRow label={t("explorer.properties.correlationId")} value={
+              <button className="break-all text-left text-azure-700 underline decoration-azure-300 underline-offset-2 dark:text-azure-300" title={t("investigations.trace")}
+                onClick={() => setTrace(true)}>{selectedMessage.correlationId}</button>
+            } />
           )}
           {selectedMessage.deadLetterReason && (
             <PropRow
@@ -224,18 +212,27 @@ export function PropertiesPanel() {
           {/* Resend action */}
           <div className="px-3 pb-3">
             {resendError && <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400 break-words">{resendError}</p>}
+            {!deadLetter && <button type="button" disabled={disabled}
+              onClick={() => openResend(selectedMessage, useAppStore.getState())}
+              title={t("safety.activeCopy")}
+              className="bm-primary mb-2 w-full whitespace-normal">{t("safety.copy")}</button>}
             <button
               type="button"
-              onClick={() => void handleResend()}
-              disabled={pending || isRunning || !isCanonicalSequenceNumber(selectedMessage.sequenceNumber)}
+              onClick={() => setConfirm(true)}
+              disabled={disabled || !isCanonicalSequenceNumber(selectedMessage.sequenceNumber)}
               aria-busy={pending}
-              className="disabled:opacity-40 disabled:cursor-not-allowed w-full flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs rounded border border-azure-primary text-azure-primary hover:bg-azure-primary/10 focus:outline-none focus:ring-1 focus:ring-azure-primary transition-colors"
+              className="bm-button w-full whitespace-normal"
             >
-              {t(pending ? "explorer.properties.resending" : "explorer.properties.resend")}
+              {t(pending ? "explorer.properties.resending" : deadLetter ? "explorer.properties.resend" : "safety.consume")}
             </button>
           </div>
       </div>
-      {expanded && <ExpandedMessageBody body={selectedMessage.body} onClose={() => setExpanded(false)} />}
+      {trace && selectedMessage.correlationId && <InvestigationModal initialCorrelationId={selectedMessage.correlationId} onClose={() => setTrace(false)} />}
+      {confirm && <ConfirmModal title={t("safety.consume")} connection={conn} target={getDisplayEntity(selection) ?? ""}
+        disabled={disabled || !limit}
+        message={<SingleActionDetails limit={limit} selection={selection} message={selectedMessage} action="replay" />}
+        onConfirm={() => void handleResend()} onCancel={() => setConfirm(false)} />}
+      {expanded && <ExpandedMessageBody body={selectedMessage.body} binary={selectedMessage.bodyEncoding === "base64"} onClose={() => setExpanded(false)} />}
     </aside>
   );
 }

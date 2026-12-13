@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,7 +53,7 @@ func validateMoveSourceDest(sourceQueue, destQueue, mode string, isSubscription 
 		return nil
 	}
 	// DLQ re-drive back into the same queue is valid because source (DLQ) and destination (main) are different subqueues.
-	if sourceQueue == destQueue && mode != "dlq" {
+	if strings.EqualFold(sourceQueue, destQueue) && mode != "dlq" {
 		return fmt.Errorf("source and destination queues must be different when mode is normal or both")
 	}
 	return nil
@@ -71,7 +72,7 @@ func handleMoveMessages(requestCtx context.Context, raw json.RawMessage) (any, e
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("invalid params: %w", err)
 	}
-	cs, err := requireConnectionString(p.Env)
+	cs, err := requireConnection(p.Env)
 	if err != nil {
 		return nil, err
 	}
@@ -149,7 +150,7 @@ func handleMoveMessages(requestCtx context.Context, raw json.RawMessage) (any, e
 			false, elapsedSince(startedAt))
 	}
 
-	client, err := azservicebus.NewClientFromConnectionString(cs, nil)
+	client, err := cs.newClient()
 	if err != nil {
 		return nil, fmt.Errorf("service bus client error: %w", err)
 	}

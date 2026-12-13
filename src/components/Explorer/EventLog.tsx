@@ -21,7 +21,7 @@ function OperationDetails({ entry, onClose }: { entry: EventLogEntry; onClose: (
   useDialogFocus(dialog);
   useEscapeKey(onClose);
   const counts = entry.outcome?.counts ?? entry.checkpoint?.counts;
-  const mode = entry.scope?.mode;
+  const mode = entry.operation === "Send" ? undefined : entry.scope?.mode;
   const source = mode === "dlq" ? t("explorer.eventLog.sourceDlq")
     : mode === "normal" ? t("explorer.eventLog.sourceActive")
     : mode === "both" ? t("explorer.eventLog.sourceBoth") : mode;
@@ -33,12 +33,18 @@ function OperationDetails({ entry, onClose }: { entry: EventLogEntry; onClose: (
           <button type="button" onClick={onClose} className="rounded border border-zinc-300 px-3 py-1 dark:border-zinc-600">{t("explorer.sendModal.close")}</button>
         </div>
         <p className="break-words font-medium">{entry.namespace} · {entry.entity}</p>
-        <div className="my-3"><StatusBadge status={entry.status} stopped={operationWasStopped(entry)} replayed={!!entry.scope?.replaySource} returned={!!entry.replayReturn} /></div>
+        <div className="my-3"><StatusBadge status={entry.status} stopped={operationWasStopped(entry)} replayed={!!entry.scope?.replaySource} returned={!!entry.replayReturn || !!entry.replayReturns?.length} /></div>
         <ReplayFeedback entry={entry} />
         <OperationOutcomeSummary counts={counts} operation={entry.operation} isRunning={entry.status === "running"} needsReview={entry.status === "unknown"} />
-        <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{entry.outcome?.finishedAt ? new Date(entry.outcome.finishedAt).toLocaleString() : t("explorer.eventLog.lastObserved", { time: entry.checkpoint?.at })}</p>
+        <p className="mt-3 text-xs text-zinc-500 dark:text-zinc-400">{entry.outcome?.finishedAt ? new Date(entry.outcome.finishedAt).toLocaleString() : t("explorer.eventLog.lastObserved", { time: entry.checkpoint?.at ?? entry.time })}</p>
         {source && <p className="mt-2 break-words">{t("explorer.eventLog.source", { source })}</p>}
         {entry.scope?.destination && <p className="mt-2 break-words">{t("explorer.eventLog.destination", { destination: entry.scope.destination })}</p>}
+        <p className="mt-2 break-all font-mono text-xs">RunId · {entry.id}</p>
+        {entry.scope?.messageId && <p className="break-all font-mono text-xs">MessageId · {entry.scope.messageId}</p>}
+        {entry.scope?.recovery && <p className="mt-2">
+          {t(`safety.${entry.scope.recovery.phase}`)} · {entry.scope.recovery.maxMessages}/{entry.scope.recovery.cohortSize}
+          {" · "}{entry.scope.recovery.messagesPerSecond} msg/s · {t("recovery.historyScan", { limit: entry.scope.recovery.scanBudget })}
+        </p>}
         <OperationErrorDetails entry={entry} />
       </div>
     </div>
@@ -115,7 +121,8 @@ export function EventLog() {
   const totalPages = Math.max(1, Math.ceil(eventLog.length / pageSize));
   const safePage = Math.min(page, totalPages);
   const rows = eventLog.slice((safePage - 1) * pageSize, safePage * pageSize);
-  const returnedEntries = eventLog.filter((entry) => entry.status === "success" && entry.replayReturn);
+  const returnedEntries = eventLog.filter((entry) => (entry.status === "success" && entry.replayReturn) || !!entry.replayReturns?.length);
+  const returnedCount = returnedEntries.reduce((total, entry) => total + (entry.replayReturns?.length ?? 1), 0);
   const unknownCount = eventLog.filter((entry) => entry.status === "unknown" && !entry.reconciledAt).length;
 
   return (
@@ -156,15 +163,15 @@ export function EventLog() {
         </button>
 
         {unknownCount > 0 && <button type="button" onClick={() => setCollapsed(false)} className="text-[10px] text-amber-700 dark:text-amber-300 hover:underline">{unknownCount} · {t("explorer.eventLog.needsReview")}</button>}
-        {returnedEntries.length > 0 && <button type="button" onClick={() => setDetailsId(returnedEntries[0].id)} className="text-[10px] text-amber-700 dark:text-amber-300 hover:underline">{t("explorer.replayFeedback.returnedCount", { count: returnedEntries.length })}</button>}
+        {returnedEntries.length > 0 && <button type="button" onClick={() => setDetailsId(returnedEntries[0].id)} className="text-[10px] text-amber-700 dark:text-amber-300 hover:underline">{t("explorer.replayFeedback.returnedCount", { count: returnedCount })}</button>}
         {eventLog.length > 0 && <>
-          <button type="button" onClick={() => void exportJournal()} className="ml-auto text-[10px] text-azure-primary hover:underline">{t("explorer.eventLog.export")}</button>
+          <button type="button" onClick={() => void exportJournal()} className="ml-auto text-[11px] text-azure-700 dark:text-azure-300 hover:underline">{t("explorer.eventLog.export")}</button>
           <button
             type="button"
             onClick={() => { clearEventLog(); setPage(1); setDetailsId(null); }}
             disabled={isRunning || unknownCount > 0 || eventLog.some((entry) => entry.status === "running")}
             title={t("explorer.eventLog.clearHelp")}
-            className="text-[10px] text-azure-primary hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
+            className="text-[11px] text-azure-700 dark:text-azure-300 hover:underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
           >{t("explorer.eventLog.clear")}</button>
         </>}
         {(journalError || exportError) && <span role="alert" className="text-[10px] text-red-600" title={journalError ?? exportError ?? ""}>{t("explorer.eventLog.saveError")}</span>}
@@ -253,7 +260,7 @@ export function EventLog() {
                   ].map((h) => (
                     <th
                       key={h}
-                      className="px-3 py-1 text-left font-semibold uppercase tracking-wider text-zinc-400 dark:text-zinc-500 border-b border-zinc-200 dark:border-zinc-700 whitespace-nowrap"
+                      className="px-3 py-1 text-left font-semibold uppercase tracking-wider text-zinc-600 dark:text-zinc-300 border-b border-zinc-200 dark:border-zinc-700 whitespace-nowrap"
                     >
                       {h}
                     </th>
@@ -262,7 +269,9 @@ export function EventLog() {
               </thead>
               <tbody className="divide-y divide-zinc-100 dark:divide-zinc-800">
                 {rows.map((entry) => {
-                  const reconcileMessage = t(entry.operation === "Receive" || entry.operation === "DeleteMessage"
+                  const reconcileMessage = entry.operation === "Send" && entry.scope?.messageId
+                    ? t("safety.uncertain", { id: entry.scope.messageId })
+                    : t(entry.operation === "Receive" || entry.operation === "DeleteMessage"
                     ? "explorer.eventLog.reconcileRemoval" : "explorer.eventLog.reconcile");
                   return (
                   <tr
@@ -288,10 +297,10 @@ export function EventLog() {
                       {entry.entityType}
                     </td>
                     <td className="px-3 py-1 text-zinc-600 dark:text-zinc-300">
-                      {entry.operation === "Receive" ? t("explorer.toolbar.receive") : entry.operation}
+                      {entry.operation === "Receive" ? t("explorer.toolbar.receive") : entry.operation === "Recovery" ? t("safety.recovery") : entry.operation}
                     </td>
                     <td className="px-3 py-1">
-                      <StatusBadge status={entry.status} stopped={operationWasStopped(entry)} replayed={!!entry.scope?.replaySource} returned={!!entry.replayReturn} />
+                      <StatusBadge status={entry.status} stopped={operationWasStopped(entry)} replayed={!!entry.scope?.replaySource} returned={!!entry.replayReturn || !!entry.replayReturns?.length} />
                       {entry.status === "unknown" && !entry.reconciledAt && <button onClick={() => reconcileOperation(entry.id)} title={t("explorer.eventLog.reviewedHelp")} className="block mt-1 text-azure-primary underline">{t("explorer.eventLog.reviewed")}</button>}
                       {entry.reconciledAt && <span className="block text-zinc-500">{t("explorer.eventLog.reviewedAt", { time: new Date(entry.reconciledAt).toLocaleString() })}</span>}
                     </td>
@@ -299,7 +308,7 @@ export function EventLog() {
                       className="px-3 py-1 text-red-500 dark:text-red-400 truncate"
                       title={operationWasStopped(entry) ? undefined : entry.errorMessage}
                     >
-                      {(entry.outcome || entry.checkpoint || entry.scope?.replaySource) && <button type="button" aria-haspopup="dialog" onClick={() => setDetailsId(entry.id)} className="block text-azure-primary underline">{t("explorer.eventLog.result")}</button>}
+                      {(entry.outcome || entry.checkpoint || entry.scope) && <button type="button" aria-haspopup="dialog" onClick={() => setDetailsId(entry.id)} className="block text-azure-primary underline">{t("explorer.eventLog.result")}</button>}
                       {entry.status === "unknown" ? <span className="text-amber-700 dark:text-amber-300" title={reconcileMessage}>{reconcileMessage}</span> : operationWasStopped(entry) ? null : entry.errorMessage ?? (entry.outcome ? null : <span className="text-zinc-300 dark:text-zinc-600">—</span>)}
                     </td>
                   </tr>

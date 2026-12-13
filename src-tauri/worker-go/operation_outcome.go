@@ -103,7 +103,9 @@ func operationCounts(runID string) *OperationCounts {
 
 func hasStructuredOutcome(method string) bool {
 	switch method {
-	case "emptyMessages", "moveMessages", "republishSubscriptionDlq", "singleMessageAction":
+	case "sendMessage":
+		return true
+	case "emptyMessages", "moveMessages", "republishSubscriptionDlq", "singleMessageAction", "recoverDlq":
 		return true
 	default:
 		return false

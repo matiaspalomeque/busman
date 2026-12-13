@@ -20,7 +20,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-const WORKER_PROTOCOL_VERSION: u8 = 2;
+const WORKER_PROTOCOL_VERSION: u8 = 3;
 const MAX_STDERR_LINE_BYTES: usize = 32 * 1024 * 1024;
 // A single browsed record may fill the grid's 64 MiB budget. Allow its response envelope too.
 pub(super) const MAX_PEEK_RECORD_BYTES: usize = 64 * 1024 * 1024;

@@ -6,6 +6,11 @@ import { useAppStore } from "../../store/appStore";
 import { MAX_LOADED_BYTES, messageBytes } from "../../store/messageSlice";
 import type { PeekedMessage } from "../../types";
 import { Toolbar } from "./Toolbar";
+import { EventLog } from "./EventLog";
+import { loadOperationJournal } from "../../store/operationJournal";
+import { save } from "@tauri-apps/plugin-dialog";
+
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
 const mocks = vi.hoisted(() => ({ runOperation: vi.fn() }));
 
@@ -75,6 +80,64 @@ describe("Toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(useAppStore.getState().eventLog[0]).toMatchObject({ status: "error", errorMessage: expect.stringContaining("unknown outcome") }));
     expect(useAppStore.getState().isRunning).toBe(false);
+  });
+
+  it("carries the confirmed subscription DLQ and topic into the visible result and exported journal", async () => {
+    const state = useAppStore.getState();
+    state.setConnections([{ ...CONN, environment: "prod" }]);
+    state.setExplorerSubscription("events", "billing");
+    state.setPeekMode("normal");
+    mocks.runOperation.mockResolvedValue({ exitCode: 0 });
+    vi.mocked(save).mockResolvedValueOnce("history.json");
+    render(<><Toolbar /><EventLog /></>);
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Republish" }));
+    expect(screen.getByText(/from subscription "events\/billing" to topic "events"/)).toBeTruthy();
+    const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value: "events/billing" } });
+    fireEvent.click(confirm);
+    expect(mocks.runOperation).toHaveBeenCalledWith("republish_subscription_dlq",
+      { connectionId: CONN.id, topicName: "events", subscriptionName: "billing" }, expect.objectContaining({ runId: expect.any(String) }));
+    await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
+    fireEvent.click(screen.getByRole("button", { name: /^Event Log/ }));
+    fireEvent.click(screen.getByRole("button", { name: "View result" }));
+    expect(screen.getByText("Source: Dead-letter queue")).toBeTruthy();
+    expect(screen.getByText("Destination: events")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    fireEvent.click(screen.getByRole("button", { name: "Export history" }));
+    await waitFor(() => expect(mockInvoke).toHaveBeenCalledWith("write_json_file", expect.anything()));
+    const exported = mockInvoke.mock.calls.find(([cmd]) => cmd === "write_json_file")![1] as { content: string };
+    expect(JSON.parse(exported.content).entries[0].scope).toEqual({ connectionId: CONN.id, mode: "dlq", destination: "events" });
+  });
+
+  it("retains the oldest unreviewed transfer after 500 reads, reload and a blocked attempt", async () => {
+    const state = useAppStore.getState();
+    const event = { time: new Date().toISOString(), namespace: "test", entity: "q1", entityType: "Queue" as const };
+    state.setExplorerQueue("orders");
+    const reads = Array.from({ length: 499 }, (_, id) => ({ ...event, id: String(id), operation: "Browse" as const, status: "success" as const }));
+    useAppStore.setState({ eventLog: [...reads, { ...event, id: "pending", operation: "Move", status: "unknown",
+      scope: { connectionId: CONN.id, destination: "other", mode: "normal" } }] });
+    render(<Toolbar />);
+    mockInvoke.mockResolvedValueOnce(peekResult([]));
+    fireEvent.click(screen.getByRole("button", { name: "Browse" }));
+    await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
+    const { entries } = loadOperationJournal();
+    expect(entries[entries.length - 1]?.id).toBe("pending");
+    act(() => useAppStore.setState({ eventLog: entries }));
+    function drain() {
+      fireEvent.click(screen.getByRole("button", { name: /More/ }));
+      fireEvent.click(screen.getByRole("menuitem", { name: "Drain / delete messages" }));
+      fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    }
+    drain();
+    await waitFor(() => expect(useAppStore.getState().lastBrowseError).toContain("unknown outcome"));
+    expect(mocks.runOperation).not.toHaveBeenCalled();
+    expect(useAppStore.getState().eventLog).toEqual(entries);
+    act(() => state.reconcileOperation("pending"));
+    mocks.runOperation.mockResolvedValue({ exitCode: 0 });
+    drain();
+    await waitFor(() => expect(mocks.runOperation).toHaveBeenCalledOnce());
   });
 
   it("hides entity actions until an entity is selected", () => {

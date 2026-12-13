@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { base64ByteLength } from "../utils/base64";
 import { invoke } from "@tauri-apps/api/core";
 import { logHandledError } from "../utils/logging";
 import { normalizeSequenceNumber } from "../utils/sequenceNumber";
@@ -40,6 +41,7 @@ export const PeekedMessageSchema = z.object({
   lockedUntilUtc: z.string().nullable().optional(),
   sourceSubQueue: z.enum(["active", "deadLetter", "transferDeadLetter"]).nullable().optional(),
   body: z.unknown(),
+  bodyEncoding: z.enum(["utf8", "base64"]).optional(),
   bodyIsJson: z.boolean().optional(),
   subject: z.string().nullable(),
   contentType: z.string().nullable(),
@@ -52,7 +54,9 @@ export const PeekedMessageSchema = z.object({
   deadLetterReason: z.string().nullable().optional(),
   deadLetterErrorDescription: z.string().nullable().optional(),
   _source: z.string(),
-});
+}).refine(message => message.bodyEncoding !== "base64" ||
+  (!message.bodyIsJson && typeof message.body === "string" && base64ByteLength(message.body) !== null),
+  "Invalid binary message body");
 
 export const PeekResultSchema = z.object({
   messages: z.array(PeekedMessageSchema),
@@ -201,6 +205,7 @@ export const QueuePropertiesSchema = z.object({
   lockDuration: z.string().nullable(),
   maxSizeInMegabytes: z.number().nullable(),
   requiresDuplicateDetection: z.boolean().nullable(),
+  duplicateDetectionHistoryTimeWindow: z.string().nullable().optional(),
   requiresSession: z.boolean().nullable(),
   defaultMessageTimeToLive: z.string().nullable(),
   deadLetteringOnMessageExpiration: z.boolean().nullable(),
@@ -224,6 +229,12 @@ export const QueuePropertiesSchema = z.object({
   transferMessageCount: z.number(),
   transferDeadLetterMessageCount: z.number(),
 });
+
+export const TopicPropertiesSchema = QueuePropertiesSchema.pick({
+  maxSizeInMegabytes: true, maxMessageSizeInKilobytes: true, requiresDuplicateDetection: true,
+  duplicateDetectionHistoryTimeWindow: true, defaultMessageTimeToLive: true,
+  enablePartitioning: true, enableBatchedOperations: true, status: true, autoDeleteOnIdle: true,
+}).extend({ supportOrdering: z.boolean().nullable() });
 
 export const SubscriptionPropertiesSchema = z.object({
   name: z.string(),
@@ -254,6 +265,8 @@ export const ConnectionSchema = z.object({
   id: z.string(),
   name: z.string(),
   connectionString: z.string(),
+  authMode: z.enum(["sas", "azureCli"]).optional(),
+  readOnly: z.boolean().optional(),
   env: z.record(z.string(), z.string()).default({}),
   environment: z.string().optional(),
   environmentColor: z.string().optional(),

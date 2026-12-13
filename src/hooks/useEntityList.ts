@@ -25,8 +25,8 @@ export function useEntityList() {
     setEntitiesLoading,
     setEntitiesError,
     batchSetCounts,
-    incrementCountsLoading,
-    decrementCountsLoading,
+    beginCountRefresh,
+    finishCountRefresh,
   } = useAppStore(useShallow((state) => ({
     entities: state.entities,
     entitiesLoading: state.entitiesLoading,
@@ -35,8 +35,8 @@ export function useEntityList() {
     setEntitiesLoading: state.setEntitiesLoading,
     setEntitiesError: state.setEntitiesError,
     batchSetCounts: state.batchSetCounts,
-    incrementCountsLoading: state.incrementCountsLoading,
-    decrementCountsLoading: state.decrementCountsLoading,
+    beginCountRefresh: state.beginCountRefresh,
+    finishCountRefresh: state.finishCountRefresh,
   })));
 
   const generation = useAppStore((state) => state.connectionGeneration);
@@ -52,48 +52,22 @@ export function useEntityList() {
       const isStale = () => useAppStore.getState().connectionGeneration !== requestGeneration;
       const requestId = ++countRequestSequence;
       const keys = [...result.queues.map((name) => `queue:${name}`), ...Object.entries(result.topics).flatMap(([topic, subs]) => subs.map((sub) => `subscription:${topic}\0${sub}`))];
-      const mark = (key: string, error?: string) => {
-        if (isStale() || useAppStore.getState().countRefresh[key]?.requestId !== requestId) return;
-        const state = useAppStore.getState();
-        state.setCountRefresh(key, { requestId, updatedAt: error ? state.countRefresh[key]?.updatedAt : new Date().toISOString(), error });
-      };
       const topicNames = Object.keys(result.topics);
       const totalEntities = result.queues.length + topicNames.length;
       if (totalEntities === 0) return false;
       if (useAppStore.getState().entityCountsLoading > 0) return false;
 
-      for (const key of keys) {
-        const state = useAppStore.getState();
-        state.setCountRefresh(key, { ...state.countRefresh[key], requestId });
-      }
-      incrementCountsLoading();
+      beginCountRefresh(requestId, keys);
       void safeInvoke("get_entity_counts", EntityCountsResultSchema, {
         args: { connectionId: connId, queueNames: result.queues, topicNames },
-      })
-        .then((counts) => {
-          if (isStale()) return;
-          const queues = counts.queues.filter((q) => useAppStore.getState().countRefresh[`queue:${q.name}`]?.requestId === requestId);
-          const subscriptions = counts.subscriptions.filter((s) => useAppStore.getState().countRefresh[`subscription:${s.topic}\0${s.subscription}`]?.requestId === requestId);
-          batchSetCounts(queues, subscriptions);
-          for (const q of queues) mark(`queue:${q.name}`);
-          for (const s of subscriptions) mark(`subscription:${s.topic}\0${s.subscription}`);
-          for (const failure of counts.errors) {
-            const failedKeys = failure.kind === "queue" ? [`queue:${failure.name}`] : (result.topics[failure.name] ?? []).map((sub) => `subscription:${failure.name}\0${sub}`);
-            for (const key of failedKeys) mark(key, failure.error);
-            console.warn(`[fetchCounts] ${failure.kind} ${failure.name} failed: ${failure.error}`);
-          }
-        })
-        .catch((err) => {
-          for (const key of keys) mark(key, String(err));
-          console.warn("[fetchCounts] batch refresh failed:", err);
-        })
-        .finally(() => {
-          if (!isStale()) decrementCountsLoading();
-        });
+      }).then(
+        counts => { if (!isStale()) finishCountRefresh(requestId, keys, counts); },
+        error => { if (!isStale()) finishCountRefresh(requestId, keys, String(error)); },
+      );
 
       return true;
     },
-    [batchSetCounts, incrementCountsLoading, decrementCountsLoading]
+    [beginCountRefresh, finishCountRefresh]
   );
 
   const fetchEntities = useCallback((reloadIfBusy: boolean) => {

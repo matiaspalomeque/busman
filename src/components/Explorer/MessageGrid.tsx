@@ -8,7 +8,10 @@ import { invoke } from "@tauri-apps/api/core";
 import { useAppStore } from "../../store/appStore";
 import type { PeekedMessage } from "../../types";
 import { serializeMessage } from "../../utils/messageBody";
+import { Icon } from "../Common/Icon";
 import { EntityDetailsPanel } from "./EntityDetailsPanel";
+import { AdvancedFiltersModal } from "./AdvancedFiltersModal";
+import { RecoveryButton } from "./RecoveryCampaignModal";
 import { messageOperationKey, type MessageOperation } from "../../utils/messageOperation";
 import { logHandledError } from "../../utils/logging";
 import { BodyFilterBar, ColHeader, EmptyState, FilterRow, FirstRunState, formatTime } from "./MessageGridPresentation";
@@ -75,7 +78,11 @@ export function MessageGrid() {
   })));
 
   // Track which column filter inputs are visible
-  const [visibleFilters, setVisibleFilters] = useState<Set<string>>(new Set());
+  const [openFilters, setOpenFilters] = useState<Set<string>>(new Set());
+  const visibleFilters = new Set(openFilters);
+  for (const key of ["messageId", "deadLetterReason", "deadLetterErrorDescription"] as const) {
+    if (gridFilters[key]) visibleFilters.add(key);
+  }
   
   // Track sorting state
   const [sortColumn, setSortColumn] = useState<"enqueuedTimeUtc" | "messageId" | null>(null);
@@ -100,7 +107,12 @@ export function MessageGrid() {
     });
   }, [peekMessages, sortColumn, sortDirection]);
 
-  const handleExport = async () => {
+  const handleExport = async (rows: PeekedMessage[], filteredOnly = false) => {
+    const generation = useAppStore.getState().connectionGeneration;
+    const isCurrent = () => {
+      const state = useAppStore.getState();
+      return state.connectionGeneration === generation && state.explorerSelection === explorerSelection;
+    };
     const sanitize = (s: string) => s.replace(/[/\\:*?"<>|]/g, "-");
     const baseName =
       explorerSelection.kind === "queue"
@@ -110,34 +122,29 @@ export function MessageGrid() {
           : "messages";
     try {
       const path = await save({
-        defaultPath: `${baseName}.json`,
+        defaultPath: `${baseName}${filteredOnly ? "-filtered" : ""}.json`,
         filters: [{ name: "JSON", extensions: ["json"] }],
       });
-      if (!path) return;
-      await invoke("write_json_file", { path, content: `[\n${peekMessages.map(serializeMessage).join(",\n")}\n]` });
+      if (!path || !isCurrent()) return;
+      await invoke("write_json_file", { path, content: `[\n${rows.map(serializeMessage).join(",\n")}\n]` });
     } catch (err) {
       logHandledError("Failed to export messages", err, {
-        messageCount: peekMessages.length,
+        messageCount: rows.length,
         selection: explorerSelection,
       });
-      setLastBrowseError(`Export failed: ${String(err)}`);
+      if (isCurrent()) {
+        setLastBrowseError(t("investigations.exportError", { error: String(err) }));
+      }
     }
   };
 
-  const toggleFilter = (key: string) => {
-    setVisibleFilters((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) {
-        next.delete(key);
-        setGridFilter(
-          key as "messageId" | "deadLetterReason" | "deadLetterErrorDescription" | "body",
-          ""
-        );
-      } else {
-        next.add(key);
-      }
-      return next;
-    });
+  const toggleFilter = (key: "messageId" | "deadLetterReason" | "deadLetterErrorDescription") => {
+    const next = new Set(openFilters);
+    if (visibleFilters.has(key)) {
+      next.delete(key);
+      setGridFilter(key, "");
+    } else next.add(key);
+    setOpenFilters(next);
   };
 
   const handleSort = (column: "enqueuedTimeUtc" | "messageId") => {
@@ -151,6 +158,9 @@ export function MessageGrid() {
 
   // Apply client-side filters to sorted messages
   const filtered = useMemo(() => filterMessages(sortedMessages, gridFilters), [sortedMessages, gridFilters]);
+  const advancedCount = gridFilters.advanced?.conditions.length ?? 0;
+  const hasFilter = Boolean(advancedCount || gridFilters.body || gridFilters.messageId
+    || gridFilters.deadLetterReason || gridFilters.deadLetterErrorDescription);
 
   const totalPages = Math.max(1, Math.ceil(filtered.length / gridPageSize));
   const safePage = Math.min(gridPage, totalPages);
@@ -165,10 +175,10 @@ export function MessageGrid() {
   const showEntityDetails = hasSelection && !hasBrowsed;
 
   return (
-    <div className="relative flex-1 flex flex-col min-w-0 overflow-hidden">
-      {hasBrowsed && <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 text-[10px] text-zinc-500 border-b border-zinc-200 dark:border-zinc-700">
+    <div className="relative flex-1 flex flex-col min-w-0 overflow-hidden bg-white dark:bg-zinc-900">
+      {hasBrowsed && <div className="bm-muted flex flex-wrap items-center gap-2 px-3 pt-2">
         <span>{t("explorer.grid.loadedBudget", { count: peekMessages.length, max: MAX_LOADED_MESSAGES, size: (loadedMessageBytes / 1024 / 1024).toFixed(1), bytes: MAX_LOADED_BYTES / 1024 / 1024 })}</span>
-        <button onClick={clearPeekResults} className="ml-auto text-azure-primary hover:underline">{t("explorer.grid.clearLoaded")}</button>
+        <button onClick={clearPeekResults} className="ml-auto text-azure-700 hover:underline dark:text-azure-300">{t("explorer.grid.clearLoaded")}</button>
         {messageBudgetReached && <p role="status" className="w-full text-amber-700 dark:text-amber-300">{t("explorer.grid.budgetReached")}</p>}
         {!messageBudgetReached && interrupted.length > 0 && (
           <p role="status" className="w-full">{t("explorer.grid.partialPage", {
@@ -199,22 +209,26 @@ export function MessageGrid() {
         value={gridFilters.body}
         onChange={(v) => setGridFilter("body", v)}
         rightSlot={
-          peekMessages.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => void handleExport()}
-              title={t("explorer.grid.exportJsonTitle")}
-              aria-label={t("explorer.grid.exportJson")}
-              className="ml-1 flex items-center gap-1 px-2 py-0.5 text-[10px] rounded border border-zinc-300 dark:border-zinc-600 text-zinc-500 dark:text-zinc-400 hover:bg-zinc-100 dark:hover:bg-zinc-700 focus:outline-none focus:ring-1 focus:ring-azure-primary transition-colors whitespace-nowrap"
-            >
-              <svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
-              {t("explorer.grid.exportJson")}
-            </button>
-          ) : null
+          <>
+            <AdvancedFiltersButton count={advancedCount} />
+            <RecoveryButton messages={filtered} />
+            {hasFilter && filtered.length > 0 &&
+              <button type="button" className="bm-grid-action" onClick={() => void handleExport(filtered, true)}>
+                <Icon name="download" size={13} />{t("investigations.exportFiltered", { count: filtered.length })}
+              </button>}
+            {peekMessages.length > 0 && (
+              <button
+                type="button"
+                onClick={() => void handleExport(peekMessages)}
+                title={t("explorer.grid.exportJsonTitle")}
+                aria-label={t("explorer.grid.exportJson")}
+                className="bm-grid-action"
+              >
+                <Icon name="download" size={13} />
+                {t("explorer.grid.exportJson")}
+              </button>
+            )}
+          </>
         }
       />
 
@@ -223,7 +237,7 @@ export function MessageGrid() {
         <table className="w-full min-w-[30rem] text-xs border-collapse table-fixed">
           <colgroup>
             <col className="w-12" />
-            <col className="w-32" />
+            <col className="w-36" />
             <col /><col /><col />
           </colgroup>
           <thead className="sticky top-0 z-10 bg-zinc-50 dark:bg-zinc-800">
@@ -314,7 +328,7 @@ export function MessageGrid() {
             value={gridPageSize}
             onChange={(e) => setGridPageSize(Number(e.target.value))}
             aria-label={t("explorer.grid.rowsPerPage")}
-            className="text-xs px-2 py-1 rounded border border-zinc-300 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-1 focus:ring-azure-primary dark:text-zinc-300 appearance-none select-custom-arrow pr-7 min-w-[4rem]"
+            className="bm-field min-h-7 min-w-[4.5rem] px-2 py-1"
           >
             {[25, 50, 100, 250, 500].map((n) => (
               <option key={n} value={n}>
@@ -390,6 +404,19 @@ export function MessageGrid() {
   );
 }
 
+function AdvancedFiltersButton({ count }: { count: number }) {
+  const { t } = useTranslation();
+  const selection = useAppStore((s) => s.explorerSelection);
+  const [active, setActive] = useState<typeof selection | null>(null);
+  return <>
+    <button type="button" className="bm-grid-action" onClick={() => setActive(selection)} aria-haspopup="dialog">
+      <Icon name="filter" size={13} />{t("investigations.advanced")}
+      {count > 0 && <span className="rounded bg-azure-700 px-1 text-white">{count}</span>}
+    </button>
+    {active === selection && <AdvancedFiltersModal onClose={() => setActive(null)} />}
+  </>;
+}
+
 // ─── Message row ──────────────────────────────────────────────────────────────
 
 interface MessageRowProps {
@@ -410,7 +437,7 @@ function MessageRow({ msg, index, isSelected, pendingOperation, onClick, onConte
         aria-busy="true"
         className="animate-pulse bg-zinc-50 dark:bg-zinc-800/50"
       >
-        <td className="px-3 py-2 text-zinc-400 dark:text-zinc-500 tabular-nums whitespace-nowrap">
+        <td className="px-3 py-2 text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
           {index}
         </td>
         <td className="px-3 py-2">
@@ -450,11 +477,11 @@ function MessageRow({ msg, index, isSelected, pendingOperation, onClick, onConte
       className={[
         "cursor-pointer transition-colors focus:outline-none focus:ring-2 focus:ring-inset focus:ring-azure-primary/50",
         isSelected
-          ? "bg-azure-primary/10 dark:bg-azure-primary/15"
+          ? "bg-azure-50 dark:bg-azure-900/40"
           : "hover:bg-zinc-50 dark:hover:bg-zinc-800/60",
       ].join(" ")}
     >
-      <td className="px-3 py-2 text-zinc-400 dark:text-zinc-500 tabular-nums whitespace-nowrap">
+      <td className="px-3 py-2 text-zinc-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
         {index}
       </td>
       <td className="px-3 py-2 text-zinc-600 dark:text-zinc-300 whitespace-nowrap tabular-nums">
@@ -469,7 +496,7 @@ function MessageRow({ msg, index, isSelected, pendingOperation, onClick, onConte
       <td className="px-3 py-2">
         {msg.deadLetterReason ? (
           <span
-            className="inline-flex max-w-full items-center px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 dark:bg-amber-900/30 text-amber-700 dark:text-amber-400 truncate"
+            className="inline-flex max-w-full items-center px-1.5 py-0.5 rounded text-[11px] font-medium bg-amber-50 dark:bg-amber-400/10 text-amber-800 dark:text-amber-300 truncate"
             title={msg.deadLetterReason}
           >
             {msg.deadLetterReason}

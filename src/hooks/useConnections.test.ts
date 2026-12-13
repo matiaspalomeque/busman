@@ -109,9 +109,22 @@ describe("useConnections", () => {
       expect(mockInvoke).toHaveBeenCalledWith(
         "save_connection",
         expect.objectContaining({
-          connection: expect.objectContaining({ id: "", env: {} }),
+          connection: expect.objectContaining({ id: "", env: {}, authMode: "sas", readOnly: false }),
         }),
       );
+    });
+
+    it("preserves private worker settings but removes stale auth overrides when converting to Entra", async () => {
+      const profile = { ...CONN_A, authMode: "azureCli" as const, readOnly: true };
+      const env = { SERVICE_BUS_CONNECTION_STRING: "old", SERVICE_BUS_NAMESPACE: "wrong", SINGLE_MSG_SCAN_BUDGET: "150" };
+      mockInvoke.mockResolvedValueOnce(makeConfig([profile]));
+      const { result } = renderHook(() => useConnections());
+      await act(async () => { await result.current.saveConnection({ ...profile, env }); });
+      expect(mockInvoke).toHaveBeenCalledWith("save_connection", {
+        connection: { ...profile, env: { SINGLE_MSG_SCAN_BUDGET: "150" } },
+      });
+      expect(env.SERVICE_BUS_CONNECTION_STRING).toBe("old");
+      expect(useAppStore.getState().connections[0]).toEqual(profile);
     });
   });
 
@@ -127,6 +140,9 @@ describe("useConnections", () => {
     it("invokes delete_connection and removes its localStorage keys", async () => {
       localStorage.setItem("pins:a", "[]");
       localStorage.setItem("dlqThresholds:a", "{}");
+      localStorage.setItem("busman.investigations.v1.grid.a", "[]");
+      localStorage.setItem("busman.investigations.v1.trace.a", "[]");
+      localStorage.setItem("busman.investigations.v1.trace.b", "[]");
       mockInvoke.mockResolvedValueOnce(makeConfig([], null));
 
       const { result } = renderHook(() => useConnections());
@@ -135,6 +151,9 @@ describe("useConnections", () => {
       expect(mockInvoke).toHaveBeenCalledWith("delete_connection", { id: "a" });
       expect(localStorage.getItem("pins:a")).toBeNull();
       expect(localStorage.getItem("dlqThresholds:a")).toBeNull();
+      expect(localStorage.getItem("busman.investigations.v1.grid.a")).toBeNull();
+      expect(localStorage.getItem("busman.investigations.v1.trace.a")).toBeNull();
+      expect(localStorage.getItem("busman.investigations.v1.trace.b")).toBe("[]");
       expect(useAppStore.getState().connections).toHaveLength(0);
     });
   });

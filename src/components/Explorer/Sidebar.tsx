@@ -8,9 +8,8 @@ import { useDlqAlerts } from "../../hooks/useDlqAlerts";
 import { useResizable } from "../../hooks/useResizable";
 import { Icon } from "../Common/Icon";
 import { extractNamespace } from "../../utils/connection";
-import { safeColor } from "../../utils/color";
+
 import { TreeSection, TreeItem, TopicNode } from "./SidebarTree";
-import type { Connection } from "../../types";
 
 // ─── Pinned item types ────────────────────────────────────────────────────────
 
@@ -18,30 +17,12 @@ type PinnedItem =
   | { type: "queue"; name: string; key: string }
   | { type: "subscription"; topicName: string; subName: string; key: string };
 
-function SidebarEnvironmentBadge({ connection }: { connection: Connection | null | undefined }) {
-  const { t } = useTranslation();
-  const color = safeColor(connection?.environmentColor);
-  if (!connection?.environment || !color) return null;
-  return (
-    <span
-      className="inline-flex items-center gap-1 text-[10px] font-medium mt-0.5"
-      style={{ color }}
-    >
-      <span
-        aria-hidden="true"
-        className="w-1.5 h-1.5 rounded-full"
-        style={{ backgroundColor: color }}
-      />
-      {t(`explorer.connectionsModal.env.${connection.environment}`, connection.environment)}
-    </span>
-  );
-}
-
 // ─── Main Sidebar ─────────────────────────────────────────────────────────────
 
 export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntityList> }) {
   const { t } = useTranslation();
   const conn = useAppStore(selectActiveConnection);
+  const canWrite = !!conn && !conn.readOnly;
   const { entities, entitiesLoading, entitiesError, refreshEntities, refreshEntityCount, refreshAllCounts } = entityList;
   useAutoRefresh(refreshAllCounts);
   useDlqAlerts();
@@ -149,7 +130,8 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
     });
   }, [pinnedEntities, validPinKeys]);
 
-  const namespace = conn ? extractNamespace(conn.connectionString) : "";
+  if (!conn) return null;
+  const namespace = extractNamespace(conn.connectionString);
   const filter = treeFilter.toLowerCase();
 
   const filteredQueues = (entities?.queues ?? []).filter(
@@ -177,26 +159,25 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
   return (
     <aside
       aria-label={t("explorer.sidebar.entityTree")}
-      className="entity-sidebar flex flex-col border-r border-zinc-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 overflow-hidden shrink-0 relative"
+      className="entity-sidebar flex flex-col border-r border-zinc-200 dark:border-zinc-700 bg-zinc-50 dark:bg-zinc-900 overflow-hidden shrink-0 relative"
       style={{ width: sidebarWidth }}
     >
       {/* Namespace header */}
       <div className="px-4 py-3 border-b border-zinc-200 dark:border-zinc-700">
-        <div className="text-[11px] font-semibold text-zinc-400 dark:text-zinc-500 uppercase tracking-wider mb-1">
+        <div className="text-[10px] font-semibold text-zinc-500 dark:text-zinc-400 uppercase tracking-wider mb-1">
           {t("explorer.sidebar.namespace")}
         </div>
         <div
-          className="text-sm text-azure-dark dark:text-zinc-200 truncate font-medium"
+          className="selectable break-words text-xs font-medium text-zinc-800 dark:text-zinc-200"
           title={namespace}
         >
           {namespace || t("explorer.sidebar.notConnected")}
         </div>
-        <SidebarEnvironmentBadge connection={conn} />
       </div>
 
       {/* Filter input + create button */}
-      {conn && <div className="px-3 py-2.5 border-b border-zinc-200 dark:border-zinc-700 flex items-center gap-2">
-        <div className="relative flex-1">
+      <div className="px-3 py-2.5 border-b border-zinc-200 dark:border-zinc-700 flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
           <Icon
             name="search"
             size={13}
@@ -208,21 +189,21 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
             onChange={(e) => setTreeFilter(e.target.value)}
             aria-label={t("explorer.sidebar.filterPlaceholder")}
             placeholder={t("explorer.sidebar.filterPlaceholder")}
-            className="w-full text-sm pl-8 pr-3 py-2 rounded-lg border border-zinc-200 dark:border-zinc-600 bg-transparent focus:outline-none focus:ring-2 focus:ring-azure-primary/50 placeholder-zinc-400 dark:placeholder-zinc-600 dark:text-zinc-200"
+            className="bm-field w-full pl-8"
           />
         </div>
-        {entities && (
+        {entities && canWrite && (
           <button
             type="button"
             onClick={() => setIsCreateEntityModalOpen(true)}
             title={t("explorer.sidebar.createEntityTitle")}
             aria-label={t("explorer.sidebar.createEntityTitle")}
-            className="shrink-0 p-2 rounded-lg text-zinc-400 hover:text-azure-primary hover:bg-zinc-100 dark:hover:bg-zinc-800 transition-colors"
+            className="bm-icon-button"
           >
             <Icon name="plus" size={15} />
           </button>
         )}
-      </div>}
+      </div>
 
       {/* Tree view */}
       <div className="flex-1 overflow-y-auto py-2 space-y-1">
@@ -331,7 +312,7 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
                   pinKey={pinKey}
                   isPinned={pinnedSet.has(pinKey)}
                   onTogglePin={() => togglePin(pinKey)}
-                  onDelete={() => setDeleteEntityTarget({ type: "queue", name: queue })}
+                  onDelete={canWrite ? () => setDeleteEntityTarget({ type: "queue", name: queue }) : undefined}
                   threshold={dlqThresholds[thresholdKey] ?? null}
                   onSetThreshold={(v) => setDlqThreshold(thresholdKey, v)}
                   onRefreshCount={() => refreshEntityCount({ type: "queue", name: queue })}
@@ -350,7 +331,7 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
             onToggle={() => toggleSidebarSection("topics")}
           >
             {Object.entries(filteredTopics).map(([topic, subs]) => (
-              <TopicNode key={topic} topic={topic} subscriptions={subs} subCounts={subCountMap} dlqThresholds={dlqThresholds} onSetThreshold={setDlqThreshold} onRefreshSubscriptionCount={(t, s) => refreshEntityCount({ type: "subscription", topicName: t, subscriptionName: s })} changedSet={changedSet} subSparklines={sparklineEnabled ? subSparklineMap : undefined} />
+              <TopicNode key={topic} topic={topic} canDelete={canWrite} subscriptions={subs} subCounts={subCountMap} dlqThresholds={dlqThresholds} onSetThreshold={setDlqThreshold} onRefreshSubscriptionCount={(t, s) => refreshEntityCount({ type: "subscription", topicName: t, subscriptionName: s })} changedSet={changedSet} subSparklines={sparklineEnabled ? subSparklineMap : undefined} />
             ))}
           </TreeSection>
         )}

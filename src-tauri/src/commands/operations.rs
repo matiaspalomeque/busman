@@ -86,16 +86,21 @@ async fn run_worker_operation(
     run_id: &str,
 ) -> Result<OperationCompletion, String> {
     let started = Instant::now();
-    let response = call_worker(app, method, params, None).await;
+    // A manual send has a bounded broker deadline plus up to two 5s closes.
+    // Keep the receipt channel open for cleanup, even if the user pressed Stop.
+    let timeout = (method == "sendMessage").then_some(Duration::from_secs(72));
+    let response = call_worker(app, method, params, timeout).await;
     let elapsed_ms = started.elapsed().as_millis() as u64;
     let completion = match response {
         Ok(result) => {
             if matches!(
                 method,
                 "emptyMessages"
+                    | "sendMessage"
                     | "moveMessages"
                     | "republishSubscriptionDlq"
                     | "singleMessageAction"
+                    | "recoverDlq"
             ) {
                 match crate::operation_outcome::OperationOutcome::parse(result, run_id) {
                     Ok(outcome) => OperationCompletion {
@@ -171,7 +176,7 @@ pub async fn empty_messages(
     app: AppHandle,
     args: EmptyMessagesArgs,
 ) -> Result<OperationCompletion, String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     run_worker_operation(
         &app,
         "emptyMessages",
@@ -210,7 +215,7 @@ pub async fn move_messages(
     app: AppHandle,
     args: MoveMessagesArgs,
 ) -> Result<OperationCompletion, String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     run_worker_operation(
         &app,
         "moveMessages",
@@ -245,7 +250,7 @@ pub async fn republish_subscription_dlq(
     app: AppHandle,
     args: RepublishSubscriptionDlqArgs,
 ) -> Result<OperationCompletion, String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     run_worker_operation(
         &app,
         "republishSubscriptionDlq",
@@ -332,7 +337,32 @@ pub struct SendMessageArgs {
     pub connection_id: String,
     #[serde(rename = "entityKind")]
     pub entity_kind: SendEntityKind,
-    pub message: serde_json::Value,
+    pub message: SendPayload,
+    #[serde(rename = "runId")]
+    pub run_id: String,
+    #[serde(rename = "deadlineUnixMs")]
+    pub deadline_unix_ms: i64,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendPayload {
+    body: String,
+    body_encoding: Option<BodyEncoding>,
+    message_id: String,
+    content_type: Option<String>,
+    subject: Option<String>,
+    session_id: Option<String>,
+    correlation_id: Option<String>,
+    scheduled_enqueue_time_utc: Option<String>,
+    application_properties: Option<serde_json::Map<String, Value>>,
+}
+
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+enum BodyEncoding {
+    Utf8,
+    Base64,
 }
 
 #[derive(serde::Deserialize)]
@@ -461,11 +491,28 @@ mod sequence_number_tests {
             r#"{"sequenceNumber":9007199254740993}"#
         );
     }
+
+    #[test]
+    fn recovery_preserves_exact_sequence_strings_through_ipc() {
+        let args: RecoverDlqArgs =
+            serde_json::from_str(include_str!("../../../contracts/recovery-campaign.json"))
+                .unwrap();
+        let wire = json!(args.targets);
+        assert_eq!(wire[0]["sequenceNumber"], "9007199254740993");
+        assert_eq!(wire[1]["sequenceNumber"], "9223372036854775807");
+        assert_eq!(wire[1]["sessionId"], "session");
+        assert_eq!(wire[1]["state"], "deferred");
+        assert!(
+            serde_json::from_value::<RecoveryTarget>(json!({ "sequenceNumber": "01" })).is_err()
+        );
+    }
 }
 
 #[derive(serde::Deserialize)]
 pub struct SingleMessageActionArgs {
     pub action: String,
+    #[serde(rename = "scanBudget")]
+    pub scan_budget: u32,
     #[serde(
         rename = "sequenceNumber",
         deserialize_with = "deserialize_sequence_number"
@@ -499,18 +546,84 @@ pub struct SingleMessageActionArgs {
     pub run_id: String,
 }
 
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoveryTarget {
+    #[serde(deserialize_with = "deserialize_sequence_number")]
+    pub sequence_number: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub state: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecoverDlqArgs {
+    pub connection_id: String,
+    pub run_id: String,
+    pub queue_name: Option<String>,
+    pub topic_name: Option<String>,
+    pub subscription_name: Option<String>,
+    pub targets: Vec<RecoveryTarget>,
+    pub scan_budget: u32,
+    pub max_messages: u32,
+    pub messages_per_second: u32,
+}
+
+#[tauri::command]
+pub async fn recovery_scan_budget(app: AppHandle, connection_id: String) -> Result<u32, String> {
+    let env = store::resolve_connection_env(&app, &connection_id)?;
+    let value = call_worker(
+        &app,
+        "recoveryScanBudget",
+        json!({ "env": { "SINGLE_MSG_SCAN_BUDGET": env.get("SINGLE_MSG_SCAN_BUDGET") } }),
+        Some(Duration::from_secs(12)),
+    )
+    .await?;
+    serde_json::from_value(value).map_err(|_| "Invalid scan budget from worker".to_string())
+}
+
+#[tauri::command]
+pub async fn recover_dlq(
+    app: AppHandle,
+    args: RecoverDlqArgs,
+) -> Result<OperationCompletion, String> {
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
+    run_worker_operation(
+        &app,
+        "recoverDlq",
+        json!({
+            "queueName": args.queue_name.unwrap_or_default(),
+            "topicName": args.topic_name.unwrap_or_default(),
+            "subscriptionName": args.subscription_name.unwrap_or_default(),
+            "targets": args.targets,
+            "scanBudget": args.scan_budget,
+            "maxMessages": args.max_messages,
+            "messagesPerSecond": args.messages_per_second,
+            "env": env,
+            "runId": args.run_id,
+        }),
+        &args.run_id,
+    )
+    .await
+}
+
 #[tauri::command]
 pub async fn single_message_action(
     app: AppHandle,
     args: SingleMessageActionArgs,
 ) -> Result<OperationCompletion, String> {
     let sequence_number = parse_sequence_number(&args.sequence_number)?;
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
+    let env = store::resolve_writable_connection_env(&app, &args.connection_id)?;
     run_worker_operation(
         &app,
         "singleMessageAction",
         json!({
             "action": args.action,
+            "scanBudget": args.scan_budget,
             "sequenceNumber": sequence_number,
             "messageId": args.message_id.unwrap_or_default(),
             "sessionId": args.session_id,
@@ -532,9 +645,22 @@ pub async fn single_message_action(
 }
 
 #[tauri::command]
-pub async fn send_message(app: AppHandle, args: SendMessageArgs) -> Result<(), String> {
-    let env = store::resolve_connection_env(&app, &args.connection_id)?;
-    call_worker(
+pub async fn send_message(
+    app: AppHandle,
+    args: SendMessageArgs,
+) -> Result<OperationCompletion, String> {
+    let env = match store::resolve_writable_connection_env(&app, &args.connection_id) {
+        Ok(env) => env,
+        Err(error) => {
+            return Ok(OperationCompletion {
+                exit_code: -1,
+                elapsed_ms: 0,
+                error_message: Some(redact_secrets(&error)),
+                result: None,
+            })
+        }
+    };
+    run_worker_operation(
         &app,
         "sendMessage",
         json!({
@@ -542,12 +668,12 @@ pub async fn send_message(app: AppHandle, args: SendMessageArgs) -> Result<(), S
             "entityKind": args.entity_kind.as_str(),
             "env": env,
             "message": args.message,
+            "runId": args.run_id,
+            "deadlineUnixMs": args.deadline_unix_ms,
         }),
-        Some(Duration::from_secs(60)),
+        &args.run_id,
     )
     .await
-    .map_err(|e| redact_secrets(&e))
-    .map(|_| ())
 }
 
 // ─── Known-session state management ───────────────────────────────────────
@@ -637,7 +763,11 @@ async fn call_session_state(
     if let Some(state) = state_base64 {
         validate_session_state_base64(state)?;
     }
-    let env = store::resolve_connection_env(app, &args.connection_id)?;
+    let env = if action == "get" {
+        store::resolve_connection_env(app, &args.connection_id)?
+    } else {
+        store::resolve_writable_connection_env(app, &args.connection_id)?
+    };
     let mut params = session_state_worker_params(args, action, state_base64)?;
     params["env"] = json!(env);
     call_worker(app, "sessionState", params, Some(Duration::from_secs(60)))
@@ -672,21 +802,16 @@ mod session_state_tests {
 
     #[test]
     fn send_entity_kind_is_explicit_and_rejects_unknown_values() {
-        let queue: SendMessageArgs = serde_json::from_value(json!({
-            "entityName": "orders",
-            "entityKind": "queue",
-            "connectionId": "connection-1",
-            "message": {},
-        }))
-        .unwrap();
+        let mut fixture: Value =
+            serde_json::from_str(include_str!("../../../contracts/send-message.json")).unwrap();
+        let queue: SendMessageArgs = serde_json::from_value(fixture.clone()).unwrap();
         assert_eq!(queue.entity_kind.as_str(), "queue");
-        assert!(serde_json::from_value::<SendMessageArgs>(json!({
-            "entityName": "events",
-            "entityKind": "subscription",
-            "connectionId": "connection-1",
-            "message": {},
-        }))
-        .is_err());
+        assert_eq!(queue.run_id, "send-42");
+        assert_eq!(queue.deadline_unix_ms, 1_800_000_000_000);
+        assert_eq!(queue.message.body, "/4AG");
+        assert_eq!(json!(queue.message)["bodyEncoding"], "base64");
+        fixture["entityKind"] = json!("subscription");
+        assert!(serde_json::from_value::<SendMessageArgs>(fixture).is_err());
     }
 
     #[test]
