@@ -60,9 +60,9 @@ describe("message inspection", () => {
 
 
 describe("direct resend", () => {
-  function setup(subscription = false) {
+  function setup(subscription = false, environment?: string) {
     const state = useAppStore.getState();
-    state.setConnections([{ id: "test", name: "Test", connectionString: "Endpoint=sb://test.servicebus.windows.net/;", env: {} }]);
+    state.setConnections([{ id: "test", name: "Test", environment, connectionString: "Endpoint=sb://test.servicebus.windows.net/;", env: {} }]);
     state.setActiveConnectionId("test");
     if (subscription) state.setExplorerSubscription("events", "processor");
     else state.setExplorerQueue("orders");
@@ -74,7 +74,7 @@ describe("direct resend", () => {
   }
 
   it("copies active messages without consuming or inheriting the automatic replay marker", async () => {
-    setup(true);
+    setup(true, "prod");
     const store = useAppStore.getState();
     const active = { ...message, _source: "Subscription: events/processor", sourceSubQueue: "active" as const,
       applicationProperties: { BusmanReplayRunId: "previous", order: 12 } };
@@ -88,6 +88,8 @@ describe("direct resend", () => {
     expect(await screen.findByText(/up to 77 messages/)).toBeTruthy();
     expect(screen.getByText(/Topic · events/)).toBeTruthy();
     expect(screen.getByText(/other matching subscriptions/)).toBeTruthy();
+    expect(screen.getByRole("textbox", { name: /PRODUCTION/ })).toBeTruthy();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" }).disabled).toBe(true);
     expect(runOperation).not.toHaveBeenCalled();
   });
 
@@ -115,12 +117,14 @@ describe("direct resend", () => {
     expect(Object.keys(useAppStore.getState().pendingMessageOperations)).toHaveLength(0);
   });
 
-  it("replays a subscription message to its topic", async () => {
+  it("replays a production subscription DLQ message to its topic without retyping the name", async () => {
     runOperation.mockResolvedValue({ exitCode: 0 });
-    setup(true);
+    setup(true, "prod");
     fireEvent.click(screen.getByRole("button", { name: "Resend this message" }));
     expect(runOperation).not.toHaveBeenCalled();
     await screen.findByText(/up to 77 messages/);
+    expect(screen.getByText(/PRODUCTION · Test/)).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: /PRODUCTION/ })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(useAppStore.getState().selectedMessage).toBeNull());
     expect(runOperation).toHaveBeenCalledWith("single_message_action", expect.objectContaining({

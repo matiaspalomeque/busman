@@ -47,10 +47,10 @@ function message(source: string, sequenceNumber = "42"): PeekedMessage {
   };
 }
 
-function renderMenu(msg: PeekedMessage) {
+function renderMenu(msg: PeekedMessage, connection = CONN) {
   const store = useAppStore.getState();
-  store.setConnections([CONN]);
-  store.setActiveConnectionId(CONN.id);
+  store.setConnections([connection]);
+  store.setActiveConnectionId(connection.id);
   store.setExplorerQueue("q1");
   store.setMessageContextMenu({ x: 10, y: 10, msg });
   render(<MessageContextMenu />);
@@ -248,10 +248,11 @@ describe("MessageContextMenu", () => {
       state: "deferred",
       sourceSubQueue: "deadLetter",
     };
-    renderMenu(msg);
-
+    renderMenu(msg, { ...CONN, environment: "prod" });
     fireEvent.click(screen.getByText("Replay to main queue"));
     await screen.findByText(/Deferred messages are requested directly/);
+    expect(screen.getByText(/PRODUCTION · Test/)).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(screen.getByText("Replay"));
 
     const key = messageOperationKey(msg);

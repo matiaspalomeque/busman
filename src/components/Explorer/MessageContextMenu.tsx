@@ -138,7 +138,8 @@ export function MessageContextMenu() {
               : explorerSelection.kind === "subscription" ? null : t("explorer.messageContext.replayConfirmBody")}
           </p>
           <SingleActionDetails selection={explorerSelection} message={msg} limit={limit} action={confirmAction} />
-          <WriteConfirmation connection={conn} target={getDisplayEntity(explorerSelection) ?? ""} onChange={setApproved} />
+          <WriteConfirmation connection={conn} target={getDisplayEntity(explorerSelection) ?? ""}
+            requireTypedTarget={confirmAction !== "replay"} onChange={setApproved} />
         </div>
         <div className="flex items-center justify-end gap-2 px-3 pb-3">
           <button

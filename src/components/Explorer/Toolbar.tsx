@@ -390,6 +390,7 @@ export function Toolbar() {
           message={confirmation.message}
           connection={conn}
           target={confirmation.entity}
+          requireTypedTarget={confirm !== "replay" && confirm !== "republish"}
           danger={confirm === "receive"}
           disabled={busy}
           onConfirm={() => {

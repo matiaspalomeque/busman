@@ -229,6 +229,7 @@ export function PropertiesPanel() {
       </div>
       {trace && selectedMessage.correlationId && <InvestigationModal initialCorrelationId={selectedMessage.correlationId} onClose={() => setTrace(false)} />}
       {confirm && <ConfirmModal title={t("safety.consume")} connection={conn} target={getDisplayEntity(selection) ?? ""}
+        requireTypedTarget={!deadLetter}
         disabled={disabled || !limit}
         message={<SingleActionDetails limit={limit} selection={selection} message={selectedMessage} action="replay" />}
         onConfirm={() => void handleResend()} onCancel={() => setConfirm(false)} />}

@@ -82,6 +82,47 @@ describe("Toolbar", () => {
     expect(useAppStore.getState().isRunning).toBe(false);
   });
 
+  it("warns before replaying a production DLQ without asking for the queue name", async () => {
+    const state = useAppStore.getState();
+    state.setConnections([{ ...CONN, environment: "prod" }]);
+    state.setExplorerQueue("orders");
+    mocks.runOperation.mockResolvedValue({ exitCode: 0 });
+    render(<Toolbar />);
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Replay" }));
+    expect(screen.getByText(/all DLQ messages from "orders"/)).toBeTruthy();
+    expect(screen.getByText("PRODUCTION · Test · test.servicebus.windows.net")).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(mocks.runOperation).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(mocks.runOperation).toHaveBeenCalledWith("move_messages",
+      { connectionId: CONN.id, sourceQueue: "orders", destQueue: "orders", mode: "dlq" }, expect.anything());
+    await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
+  });
+
+  it.each(["Replay", "Republish"])("keeps %s disabled on read-only production profiles", (action) => {
+    const state = useAppStore.getState();
+    state.setConnections([{ ...CONN, environment: "prod", readOnly: true }]);
+    if (action === "Replay") state.setExplorerQueue("orders");
+    else state.setExplorerSubscription("events", "billing");
+    render(<Toolbar />);
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: action }).disabled).toBe(true);
+  });
+
+  it("still requires the production target before draining a queue", () => {
+    const state = useAppStore.getState();
+    state.setConnections([{ ...CONN, environment: "prod" }]);
+    state.setExplorerQueue("orders");
+    render(<Toolbar />);
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Drain / delete messages" }));
+    const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" });
+    expect(confirm.disabled).toBe(true);
+    fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value: "orders" } });
+    expect(confirm.disabled).toBe(false);
+  });
+
   it("carries the confirmed subscription DLQ and topic into the visible result and exported journal", async () => {
     const state = useAppStore.getState();
     state.setConnections([{ ...CONN, environment: "prod" }]);
@@ -92,11 +133,10 @@ describe("Toolbar", () => {
     render(<><Toolbar /><EventLog /></>);
     fireEvent.click(screen.getByRole("button", { name: /More/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Republish" }));
-    expect(screen.getByText(/from subscription "events\/billing" to topic "events"/)).toBeTruthy();
-    const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" });
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value: "events/billing" } });
-    fireEvent.click(confirm);
+    expect(screen.getByText(/from subscription "events\/billing" to topic "events".*fan out/)).toBeTruthy();
+    expect(screen.getByText(/PRODUCTION · Test/)).toBeTruthy();
+    expect(screen.queryByRole("textbox")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
     expect(mocks.runOperation).toHaveBeenCalledWith("republish_subscription_dlq",
       { connectionId: CONN.id, topicName: "events", subscriptionName: "billing" }, expect.objectContaining({ runId: expect.any(String) }));
     await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));

@@ -2,6 +2,12 @@
 
 The release workflow waits for Verify and Packaged native smoke, builds into a draft release, then publishes the release and update channel after all build/signature checks pass. Editing these workflows does not configure repository secrets or run a release.
 
+## Updater manifest
+
+Keep `includeUpdaterJson` disabled in the platform jobs. The final job downloads the packages and signatures from the draft, signs the portable executable, and runs [build-update-manifest.ts](../scripts/build-update-manifest.ts) with Minisign. It publishes the same `latest.json` on the release and the `update-channel` branch. A retry must use the full set of signed packages, including platforms that already succeeded.
+
+If a package name or target changes, update the manifest builder and its tests together. Apple Silicon uses the signed `.app.tar.gz` for both `darwin-aarch64-app` and `darwin-aarch64`. The generic Windows target uses NSIS.
+
 ## Dedicated Azure environment
 
 Create a GitHub environment named `azure-integration` with required reviewers and access restricted to trusted release branches. Configure:

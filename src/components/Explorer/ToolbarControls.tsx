@@ -41,13 +41,14 @@ interface ConfirmModalProps {
   message: ReactNode;
   connection?: Connection | null;
   target?: string;
+  requireTypedTarget?: boolean;
   disabled?: boolean;
   danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmModal({ title, message, danger, onConfirm, onCancel, connection, target, disabled }: ConfirmModalProps) {
+export function ConfirmModal({ title, message, danger, onConfirm, onCancel, connection, target, requireTypedTarget, disabled }: ConfirmModalProps) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const titleId = useId();
@@ -81,7 +82,8 @@ export function ConfirmModal({ title, message, danger, onConfirm, onCancel, conn
 
         <div className="min-h-0 space-y-3 overflow-auto px-5 py-4">
           <div className="space-y-2 text-xs text-zinc-600 dark:text-zinc-300">{message}</div>
-          {target && <WriteConfirmation key={target} connection={connection} target={target} onChange={setApproved} />}
+          {target && <WriteConfirmation key={target} connection={connection} target={target}
+            requireTypedTarget={requireTypedTarget} onChange={setApproved} />}
         </div>
 
         <div className="bm-dialog-foot">

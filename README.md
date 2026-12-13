@@ -10,7 +10,7 @@ Browse messages, inspect payloads, send test messages, move dead letters back to
 
 The screenshots use synthetic data from a fictional bookshop.
 
-![Busman Explorer showing the orders.incoming queue and the JSON body of a selected book order](src/assets/screenshot.png)
+![Busman Explorer showing active and dead-lettered messages in orders.incoming and the JSON body of order-8145](docs/screenshots/explorer.png)
 
 ---
 
@@ -78,7 +78,7 @@ Then open the app normally.
 
 Save multiple named connections and switch between them at any time. Connections are stored locally on your machine and sorted alphabetically for quick access. You can set one as the active connection, which is used for all operations.
 
-Use **Test Connection** to check that the profile can list entities. Enable **Read-only** to keep browse and inspection available while blocking mutations in Busman. A **Production** tag displays a persistent warning and requires typing the target for changes.
+Use **Test Connection** to check that the profile can list entities. Enable **Read-only** to keep browse and inspection available while blocking mutations in Busman. The **Production** tag displays a persistent warning. You can confirm **Replay** and **Republish** for one message or the entire DLQ without typing the queue or subscription name. Other changes still require typing the target.
 
 The connections panel groups profiles by environment. The search bar filters profiles by name across groups.
 
@@ -131,7 +131,7 @@ Click any row in the message grid to open its details in the right panel. You ca
 - Application Properties (custom key/value metadata)
 - Full message body (JSON is automatically pretty-printed)
 
-![Failure tab showing that order-7002 was dead-lettered because its SKU is missing from the catalog](src/assets/screenshot-dead-letter.png)
+![Failure tab showing that order-8142 was dead-lettered because SKU BK-618 is missing from the catalog](docs/screenshots/dead-letter.png)
 
 ### Send a Message
 
@@ -174,7 +174,7 @@ After browsing, click **Insights** in the toolbar to open the Message Insights p
 - **Time distribution** — hour-of-day heatmap showing when messages were enqueued
 - **JSON schema** — inferred schema across all message bodies
 
-![Message Insights showing 24 active orders, 12 dead letters grouped by reason, and enqueue times by hour](src/assets/screenshot-insights.png)
+![Message Insights showing 36 active orders, 12 dead letters grouped by reason, and hourly message volume](docs/screenshots/message-insights.png)
 
 ### Export Messages as JSON
 

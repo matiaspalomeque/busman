@@ -121,7 +121,7 @@ jobs:
             printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
           done
 
-      - name: Build and publish release
+      - name: Upload signed bundles to the draft
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -137,8 +137,7 @@ jobs:
           prerelease: false
           args: ${{ matrix.args }}
           tauriScript: bun run tauri
-          includeUpdaterJson: true
-          updaterJsonPreferNsis: true
+          includeUpdaterJson: false
 
       - name: Verify macOS signature and notarization ticket
         if: runner.os == 'macOS' && vars.MACOS_SIGNING_ENABLED == 'true'
@@ -158,13 +157,14 @@ jobs:
         if: matrix.platform == 'windows-latest'
         uses: softprops/action-gh-release@v3
         with:
+          draft: true
           files: busman-portable-win64.exe
           tag_name: ${{ github.ref_name }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   publish-update-manifest:
-    needs: [publish-tauri]
+    needs: [publish-tauri, changelog]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -176,41 +176,38 @@ jobs:
         with:
           bun-version: 1.3.14
 
-      - name: Download latest.json from release
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release download ${{ github.ref_name }} --pattern latest.json --repo ${{ github.repository }}
+      - name: Install signing and verification tools
+        run: |
+          bun install --frozen-lockfile
+          sudo apt-get update
+          sudo apt-get install -y minisign
 
-      - name: Download portable executable from release
+      - name: Collect updater packages from the draft
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: gh release download ${{ github.ref_name }} --pattern "busman-portable*" --repo ${{ github.repository }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --dir "$RUNNER_TEMP/update-assets" --pattern '*.sig' --pattern '*.app.tar.gz' \
+            --pattern '*.AppImage' --pattern '*.exe' --pattern '*.msi'
 
       - name: Sign portable executable
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: |
-          PORTABLE_FILE=$(ls busman-portable*.exe 2>/dev/null | head -1)
-          if [ -z "$PORTABLE_FILE" ]; then echo "No portable exe found"; exit 1; fi
-          bunx @tauri-apps/cli signer sign "$PORTABLE_FILE"
+        run: bun run tauri signer sign "$RUNNER_TEMP/update-assets/busman-portable-win64.exe"
 
-      - name: Add portable entry to latest.json
-        run: |
-          PORTABLE_FILE=$(ls busman-portable*.exe 2>/dev/null | head -1)
-          if [ -z "$PORTABLE_FILE" ]; then echo "No portable exe found"; exit 1; fi
-          SIGNATURE=$(cat "${PORTABLE_FILE}.sig")
-          PORTABLE_URL="https://github.com/matiaspalomeque/busman/releases/download/${{ github.ref_name }}/$PORTABLE_FILE"
-
-          jq --arg sig "$SIGNATURE" --arg url "$PORTABLE_URL" \
-            '.platforms["windows-x86_64-portable"] = { "signature": $sig, "url": $url }' \
-            latest.json > latest.json.tmp && mv latest.json.tmp latest.json
+      - name: Verify every package and build one update manifest
+        env:
+          RELEASE_NOTES: ${{ needs.changelog.outputs.body }}
+        run: bun scripts/build-update-manifest.ts "$RUNNER_TEMP/update-assets"
 
       - name: Publish the verified release
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ github.ref_name }}
-        run: gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release upload "$RELEASE_TAG" latest.json --clobber --repo "$GITHUB_REPOSITORY"
+          gh release edit "$RELEASE_TAG" --draft=false --repo "$GITHUB_REPOSITORY"
 
       - name: Push latest.json to update-channel branch
         run: |
