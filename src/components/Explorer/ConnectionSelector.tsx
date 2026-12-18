@@ -5,7 +5,7 @@ import { selectActiveConnection, useAppStore } from "../../store/appStore";
 import { groupConnections } from "../../utils/connection";
 import { Icon } from "../Common/Icon";
 import { EnvironmentBadge } from "./EnvironmentBadge";
-import { isProduction } from "./WriteConfirmation";
+import { isProduction } from "./WriteWarning";
 import logo from "../../../src-tauri/icons/128x128@2x.png";
 
 export function ConnectionList({ onClose }: { onClose?: () => void }) {

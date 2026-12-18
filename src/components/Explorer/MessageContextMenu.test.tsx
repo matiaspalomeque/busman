@@ -278,6 +278,19 @@ describe("MessageContextMenu", () => {
     });
   });
 
+  it("deletes directly with confirmations off only after verifying the scan limit", async () => {
+    useAppStore.setState({ confirmOperations: false });
+    mocks.runOperation.mockResolvedValue({ exitCode: 0 });
+    renderMenu(message("Dead Letter Queue: q1"));
+    const remove = screen.getByText("Delete this message").closest("button")!;
+    expect(remove.disabled).toBe(true);
+    await waitFor(() => expect(remove.disabled).toBe(false));
+    fireEvent.click(remove);
+    expect(mocks.runOperation).toHaveBeenCalledWith("single_message_action",
+      expect.objectContaining({ action: "delete" }), expect.anything());
+    await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
+  });
+
   it("targets a sequence number beyond JavaScript's safe integer range without coercion", async () => {
     mocks.runOperation.mockResolvedValue({ exitCode: 0 });
     renderMenu(message("Dead Letter Queue: q1", "9007199254740993"));

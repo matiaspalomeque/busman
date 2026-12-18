@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { useEscapeKey } from "../../hooks/useEscapeKey";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 import type { Connection, QueueMode } from "../../types";
 import { Icon } from "../Common/Icon";
 
@@ -41,18 +41,16 @@ interface ConfirmModalProps {
   message: ReactNode;
   connection?: Connection | null;
   target?: string;
-  requireTypedTarget?: boolean;
   disabled?: boolean;
   danger?: boolean;
   onConfirm: () => void;
   onCancel: () => void;
 }
 
-export function ConfirmModal({ title, message, danger, onConfirm, onCancel, connection, target, requireTypedTarget, disabled }: ConfirmModalProps) {
+export function ConfirmModal({ title, message, danger, onConfirm, onCancel, connection, target, disabled }: ConfirmModalProps) {
   const { t } = useTranslation();
   const dialog = useRef<HTMLDivElement>(null);
   const titleId = useId();
-  const [approved, setApproved] = useState(false);
   useDialogFocus(dialog);
   useEscapeKey(onCancel);
 
@@ -82,8 +80,7 @@ export function ConfirmModal({ title, message, danger, onConfirm, onCancel, conn
 
         <div className="min-h-0 space-y-3 overflow-auto px-5 py-4">
           <div className="space-y-2 text-xs text-zinc-600 dark:text-zinc-300">{message}</div>
-          {target && <WriteConfirmation key={target} connection={connection} target={target}
-            requireTypedTarget={requireTypedTarget} onChange={setApproved} />}
+          {target && <WriteWarning connection={connection} />}
         </div>
 
         <div className="bm-dialog-foot">
@@ -97,7 +94,7 @@ export function ConfirmModal({ title, message, danger, onConfirm, onCancel, conn
           <button
             type="button"
             onClick={onConfirm}
-            disabled={disabled || (!!target && !approved)}
+            disabled={disabled || !target || !connection || connection.readOnly}
             className={[
               "bm-primary",
               danger ? "border-red-700 bg-red-700 enabled:hover:bg-red-800 dark:border-red-700 dark:bg-red-700 dark:enabled:hover:bg-red-800" : "border-amber-700 bg-amber-700 enabled:hover:bg-amber-800 dark:border-amber-700 dark:bg-amber-700 dark:enabled:hover:bg-amber-800",

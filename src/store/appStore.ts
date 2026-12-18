@@ -19,7 +19,7 @@ import type { MessageFilters } from "../utils/messageSearch";
 
 export { SUBSCRIPTION_KEY_SEP };
 
-export type SettingsTab = "connections" | "appearance" | "autoRefresh" | "notifications";
+export type SettingsTab = "connections" | "appearance" | "autoRefresh" | "notifications" | "operations";
 
 export interface PendingMessageOperation {
   runId: string;
@@ -102,6 +102,7 @@ export interface AppState extends MessageSlice, OperationSlice, JournalSlice, Co
   // Auto-refresh (persisted)
   autoRefreshEnabled: boolean;
   autoRefreshInterval: 15 | 30 | 60;
+  confirmOperations: boolean;
   // Sparkline / trend-line visibility (persisted)
   sparklineEnabled: boolean;
   // Transient: entity keys whose counts changed on last auto-refresh (for flash animation)
@@ -162,6 +163,7 @@ export interface AppState extends MessageSlice, OperationSlice, JournalSlice, Co
   setDlqNotificationsEnabled: (enabled: boolean) => void;
   setAutoRefreshEnabled: (enabled: boolean) => void;
   setAutoRefreshInterval: (interval: 15 | 30 | 60) => void;
+  setConfirmOperations: (enabled: boolean) => void;
   setSparklineEnabled: (enabled: boolean) => void;
   setChangedEntities: (keys: string[]) => void;
   recordEntityCountHistory: () => void;
@@ -292,6 +294,16 @@ export const useAppStore = create<AppState>()(
       } catch {}
       return 30 as const;
     })(),
+    confirmOperations: (() => {
+      try { return localStorage.getItem("confirmOperations") !== "false"; }
+      catch { return true; }
+    })(),
+    setConfirmOperations: (enabled) => {
+      try { localStorage.setItem("confirmOperations", String(enabled)); }
+      catch { /* Keep the preference for this session. */ }
+      set((state) => { state.confirmOperations = enabled; });
+    },
+
     sparklineEnabled: (() => {
       try {
         const stored = localStorage.getItem("sparklineEnabled");

@@ -1,42 +1,26 @@
 import { useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { invoke } from "@tauri-apps/api/core";
-import { useAppStore, selectActiveConnection } from "../../store/appStore";
+import { useAppStore, selectActiveConnection, type AppState } from "../../store/appStore";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { extractNamespace } from "../../utils/connection";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 
-export function DeleteEntityDialog() {
-  const { t } = useTranslation();
-  const conn = useAppStore(selectActiveConnection);
-  const {
-    deleteEntityTarget,
-    setDeleteEntityTarget,
-    clearExplorerSelection,
-    clearPeekResults,
-    addEventLogEntry,
-    updateEventLogEntry,
-    removeEntity,
-  } = useAppStore();
+type Target = NonNullable<AppState["deleteEntityTarget"]>;
 
-  const [deleting, setDeleting] = useState(false);
-  const [approved, setApproved] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+export function requestEntityDelete(target: Target) {
+  const state = useAppStore.getState();
+  if (state.confirmOperations) return state.setDeleteEntityTarget(target);
+  void deleteEntity(target).catch(error => state.setLastBrowseError(String(error)));
+}
 
-  const close = () => {
-    setDeleteEntityTarget(null);
-    setError(null);
-  };
-
-  const dialog = useRef<HTMLDivElement>(null);
-  useDialogFocus(dialog, close);
-
-  if (!deleteEntityTarget) return null;
-
-  const { type, name, topicName } = deleteEntityTarget;
-  const namespace = conn ? extractNamespace(conn.connectionString) : "";
-  const typeLabel = t(`explorer.entityManagement.${type}`);
+async function deleteEntity({ type, name, topicName }: Target) {
+  const state = useAppStore.getState();
+  const conn = selectActiveConnection(state);
+  if (!conn || conn.readOnly) return;
+  const { clearExplorerSelection, clearPeekResults, addEventLogEntry, updateEventLogEntry, removeEntity } = state;
+  const namespace = extractNamespace(conn.connectionString);
   const displayName = type === "subscription" ? `${topicName}/${name}` : name;
 
   const isSelectedEntity = () => {
@@ -58,58 +42,82 @@ export function DeleteEntityDialog() {
     return false;
   };
 
-  const handleDelete = async () => {
-    if (!conn || conn.readOnly || !approved || deleting) return;
+  const logId = crypto.randomUUID();
+  addEventLogEntry({
+    id: logId,
+    time: new Date().toISOString(),
+    namespace,
+    entity: displayName,
+    entityType: type === "queue" ? "Queue" : type === "topic" ? "Topic" : "Subscription",
+    operation: "Delete",
+    status: "running",
+  });
 
+  try {
+    if (type === "queue") {
+      await invoke("delete_queue", { args: { connectionId: conn.id, name } });
+    } else if (type === "topic") {
+      await invoke("delete_topic", { args: { connectionId: conn.id, name } });
+    } else {
+      if (!topicName) {
+        throw new Error("Missing topic name");
+      }
+      await invoke("delete_subscription", {
+        args: { connectionId: conn.id, topicName, subscriptionName: name },
+      });
+    }
+
+    updateEventLogEntry(logId, "success");
+
+    // A dismissed dialog can finish after another namespace has loaded.
+    const current = useAppStore.getState();
+    const active = selectActiveConnection(current);
+    if (active?.id !== conn.id || active.connectionString !== conn.connectionString || active.authMode !== conn.authMode) return;
+
+    // Clear selection if the deleted entity was selected
+    if (isSelectedEntity()) {
+      clearExplorerSelection();
+      clearPeekResults();
+    }
+
+    removeEntity(type, name, topicName);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    updateEventLogEntry(logId, "error", message);
+    throw error;
+  }
+}
+
+export function DeleteEntityDialog() {
+  const { t } = useTranslation();
+  const conn = useAppStore(selectActiveConnection);
+  const { deleteEntityTarget, setDeleteEntityTarget } = useAppStore();
+  const [deleting, setDeleting] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const close = () => {
+    setDeleteEntityTarget(null);
+    setError(null);
+  };
+
+  const dialog = useRef<HTMLDivElement>(null);
+  useDialogFocus(dialog, close);
+
+  if (!deleteEntityTarget) return null;
+
+  const { type, name, topicName } = deleteEntityTarget;
+  const typeLabel = t(`explorer.entityManagement.${type}`);
+  const displayName = type === "subscription" ? `${topicName}/${name}` : name;
+
+  const handleDelete = async () => {
+    if (!conn || conn.readOnly || deleting) return;
     setDeleting(true);
     setError(null);
-
-    const logId = crypto.randomUUID();
-    addEventLogEntry({
-      id: logId,
-      time: new Date().toISOString(),
-      namespace,
-      entity: displayName,
-      entityType: type === "queue" ? "Queue" : type === "topic" ? "Topic" : "Subscription",
-      operation: "Delete",
-      status: "running",
-    });
-
     try {
-      if (type === "queue") {
-        await invoke("delete_queue", { args: { connectionId: conn.id, name } });
-      } else if (type === "topic") {
-        await invoke("delete_topic", { args: { connectionId: conn.id, name } });
-      } else {
-        if (!topicName) {
-          setError(t("explorer.entityManagement.deleteError", { type: typeLabel, error: "Missing topic name" }));
-          updateEventLogEntry(logId, "error", "Missing topic name");
-          return;
-        }
-        await invoke("delete_subscription", {
-          args: { connectionId: conn.id, topicName, subscriptionName: name },
-        });
-      }
-
-      updateEventLogEntry(logId, "success");
-
-      // A dismissed dialog can finish after another namespace has loaded.
-      const current = useAppStore.getState();
-      const active = selectActiveConnection(current);
-      if (active?.id !== conn.id || active.connectionString !== conn.connectionString || active.authMode !== conn.authMode) return;
-
-      // Clear selection if the deleted entity was selected
-      if (isSelectedEntity()) {
-        clearExplorerSelection();
-        clearPeekResults();
-      }
-
-      removeEntity(type, name, topicName);
-      if (current.deleteEntityTarget === deleteEntityTarget) close();
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      setError(t("explorer.entityManagement.deleteError", { type: typeLabel, error: msg }));
-      updateEventLogEntry(logId, "error", msg);
+      await deleteEntity(deleteEntityTarget);
+      if (useAppStore.getState().deleteEntityTarget === deleteEntityTarget) close();
+    } catch (error) {
+      setError(t("explorer.entityManagement.deleteError", { type: typeLabel, error: String(error) }));
     } finally {
       setDeleting(false);
     }
@@ -144,7 +152,7 @@ export function DeleteEntityDialog() {
             </p>
           )}
 
-          <WriteConfirmation key={type} connection={conn} target={displayName} onChange={setApproved} />
+          <WriteWarning connection={conn} />
 
           <div className="h-12 overflow-y-auto" aria-live="assertive">
             {error && (
@@ -166,7 +174,7 @@ export function DeleteEntityDialog() {
           </button>
           <button
             onClick={handleDelete}
-            disabled={deleting || !approved || !conn || conn.readOnly}
+            disabled={deleting || !conn || conn.readOnly}
             className="px-4 py-1.5 text-xs rounded bg-red-600 text-white hover:bg-red-700 disabled:opacity-50"
           >
             {deleting ? t("explorer.entityManagement.deleting") : t("explorer.entityManagement.delete")}

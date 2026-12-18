@@ -10,7 +10,7 @@ import { isRecoveryCandidate, MAX_RECOVERY_MESSAGES, MAX_RECOVERY_RATE, type Rec
 import { Icon } from "../Common/Icon";
 import { getDisplayEntity } from "./toolbarActions";
 import { EnvironmentBadge } from "./EnvironmentBadge";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 
 const PAGE_SIZE = 50;
 export function RecoveryButton({ messages }: { messages: PeekedMessage[] }) {
@@ -79,7 +79,6 @@ export function RecoveryCampaignModal({ messages, onClose }: { messages: PeekedM
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [trial, setTrial] = useState("5");
   const [rate, setRate] = useState("1");
-  const [approved, setApproved] = useState(false);
   const canClose = !running || activeRun?.phase === "unknown";
   const dialog = useRef<HTMLDivElement>(null);
   const close = () => {
@@ -109,8 +108,7 @@ export function RecoveryCampaignModal({ messages, onClose }: { messages: PeekedM
     setSelected(next);
   };
   const start = () => {
-    if (!reviewing || !approved || !canSubmit) return;
-    setApproved(false);
+    if (!reviewing || !canSubmit) return;
     void campaign.start(cohort, trialCount, +rate);
   };
 
@@ -185,13 +183,13 @@ export function RecoveryCampaignModal({ messages, onClose }: { messages: PeekedM
             selected={selected} toggle={stage === "select" ? toggle : undefined} trialCount={stage === "continue" ? 0 : trialCount} />}
         </div>
         {reviewing && <div className="max-h-[35vh] shrink-0 overflow-auto border-t border-zinc-200 px-5 py-3 empty:hidden dark:border-zinc-700">
-          <WriteConfirmation key={stage} connection={connection} target={source} onChange={setApproved} />
+          <WriteWarning connection={connection} />
         </div>}
         <div className="bm-dialog-foot">
           {canClose && <button type="button" className="bm-button" onClick={close}>{t(stage === "done" ? "connections.close" : "connections.cancel")}</button>}
           {stage === "select" && <button type="button" disabled={!canSubmit} className="bm-primary" onClick={() => campaign.setStage("preview")}>{t("recovery.preview")}</button>}
-          {stage === "preview" && <button type="button" className="bm-button" onClick={() => { setApproved(false); campaign.setStage("select"); }}>{t("recovery.back")}</button>}
-          {reviewing && <button type="button" disabled={!canSubmit || !approved} className="bm-primary" onClick={start}>
+          {stage === "preview" && <button type="button" className="bm-button" onClick={() => { campaign.setStage("select"); }}>{t("recovery.back")}</button>}
+          {reviewing && <button type="button" disabled={!canSubmit} className="bm-primary" onClick={start}>
             {stage === "preview" ? t("recovery.start", { count: trialCount }) : t("recovery.continue", { count: cohort.length - trialCount })}
           </button>}
           {running && <button type="button" className="bm-button" disabled={!activeRun || activeRun.phase === "stopRequested"} onClick={() => void campaign.stop()}>

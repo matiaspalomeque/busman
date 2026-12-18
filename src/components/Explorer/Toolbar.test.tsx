@@ -110,7 +110,7 @@ describe("Toolbar", () => {
     expect(screen.getByRole<HTMLButtonElement>("menuitem", { name: action }).disabled).toBe(true);
   });
 
-  it("still requires the production target before draining a queue", () => {
+  it("confirms a production drain without typing the queue name", () => {
     const state = useAppStore.getState();
     state.setConnections([{ ...CONN, environment: "prod" }]);
     state.setExplorerQueue("orders");
@@ -118,9 +118,25 @@ describe("Toolbar", () => {
     fireEvent.click(screen.getByRole("button", { name: /More/ }));
     fireEvent.click(screen.getByRole("menuitem", { name: "Drain / delete messages" }));
     const confirm = screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" });
-    expect(confirm.disabled).toBe(true);
-    fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value: "orders" } });
+    expect(screen.queryByRole("textbox")).toBeNull();
+    expect(screen.getByText(/PRODUCTION · Test/)).toBeTruthy();
     expect(confirm.disabled).toBe(false);
+    expect(mocks.runOperation).not.toHaveBeenCalled();
+  });
+
+  it.each(["Drain / delete messages", "Replay", "Republish"])("runs %s directly when confirmations are off", async (action) => {
+    useAppStore.setState({ confirmOperations: false });
+    const store = useAppStore.getState();
+    store.setConnections([{ ...CONN, environment: "prod" }]);
+    if (action === "Republish") store.setExplorerSubscription("billing", "processor");
+    else store.setExplorerQueue("orders");
+    mocks.runOperation.mockResolvedValue({ exitCode: 0 });
+    render(<Toolbar />);
+    fireEvent.click(screen.getByRole("button", { name: /More/ }));
+    fireEvent.click(screen.getByRole("menuitem", { name: action }));
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    expect(mocks.runOperation).toHaveBeenCalledOnce();
+    await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
   });
 
   it("carries the confirmed subscription DLQ and topic into the visible result and exported journal", async () => {

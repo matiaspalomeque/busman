@@ -10,7 +10,7 @@ import type { RuleDraft } from "../../utils/subscriptionRules";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { logHandledError } from "../../utils/logging";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 
 const NEW_RULE_KEY = "__new__";
 
@@ -36,7 +36,6 @@ export function SubscriptionRulesModal() {
   const [mutationError, setMutationError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [approved, setApproved] = useState(false);
 
   const canRender = conn != null && explorerSelection.kind === "subscription";
   const currentRule = useMemo(
@@ -124,8 +123,8 @@ export function SubscriptionRulesModal() {
   if (!canRender) return null;
 
   const canEdit = !conn.readOnly && !saving && !deleting;
-  const canSave = canEdit && approved && (isNewRule || !!currentRule);
-  const canDelete = canEdit && approved && !isNewRule && !!currentRule && currentRule.name !== "$Default";
+  const canSave = canEdit && (isNewRule || !!currentRule);
+  const canDelete = canEdit && !isNewRule && !!currentRule && currentRule.name !== "$Default";
 
   const saveRule = async () => {
     if (!canSave) return;
@@ -160,7 +159,7 @@ export function SubscriptionRulesModal() {
 
   const deleteRule = async () => {
     if (!canDelete) return;
-    if (!window.confirm(t("explorer.rules.deleteConfirm", { name: currentRule.name }))) return;
+    if (useAppStore.getState().confirmOperations && !window.confirm(t("explorer.rules.deleteConfirm", { name: currentRule.name }))) return;
 
     setDeleting(true);
     setMutationError(null);
@@ -465,12 +464,7 @@ export function SubscriptionRulesModal() {
             )}
           </fieldset>
 
-          <WriteConfirmation
-            key={selectedKey}
-            connection={conn}
-            target={selectedKey ? `${explorerSelection.topicName}/${explorerSelection.subscriptionName}` : ""}
-            onChange={setApproved}
-          />
+          <WriteWarning connection={conn} />
 
           <div className="flex items-center justify-between gap-3 border-t border-zinc-200 px-5 py-4 dark:border-zinc-700">
             <span className="text-xs text-zinc-500 dark:text-zinc-400">{t("explorer.rules.footerHint")}</span>

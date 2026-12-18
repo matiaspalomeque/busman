@@ -4,7 +4,7 @@ import { useScript } from "../../hooks/useScript";
 import { executeOperation, type SendPayload } from "../../utils/executeOperation";
 import { REPLAY_RUN_ID_PROPERTY } from "../../utils/messageOperation";
 import { base64ByteLength } from "../../utils/base64";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { EnvironmentBadge } from "./EnvironmentBadge";
 import { Icon } from "../Common/Icon";
@@ -46,9 +46,7 @@ export function SendMessageModal() {
 
   const { runOperation } = useScript();
   const [initialTarget] = useState(() => extractSendTarget(explorerSelection));
-  const [approved, setApproved] = useState(false);
   const [bodyEncoding, setBodyEncoding] = useState(sendDraft?.bodyEncoding ?? "utf8");
-  const [approvalKey, setApprovalKey] = useState(0);
   const generation = useAppStore.getState().connectionGeneration;
   const mounted = useRef(true);
   useEffect(() => {
@@ -157,7 +155,7 @@ export function SendMessageModal() {
   });
 
   const handleSend = async () => {
-    if (!approved || !conn || conn.readOnly || sending || !entityName.trim()) return;
+    if (!conn || conn.readOnly || sending || !entityName.trim()) return;
     if (bodyEncoding === "base64" && base64ByteLength(body) == null) {
       setStatus({ ok: false, text: t("safety.invalidBase64") });
       return;
@@ -226,7 +224,6 @@ export function SendMessageModal() {
         entityName: targetName, entityKind: initialTarget.entityType === "Topic" ? "topic" : "queue",
         connectionId: conn.id, message, deadlineUnixMs,
       }, { runId, scope: "atomic" });
-      setApprovalKey(key => key + 1);
       if (result.exitCode === -2) {
         setStatus({ ok: false, text: t("safety.uncertain", { id: message.messageId }) });
       } else if (result.exitCode !== 0) {
@@ -572,7 +569,7 @@ export function SendMessageModal() {
           {saveFlash && <div role="status" className="flex items-center gap-1.5 text-xs text-green-700 dark:text-green-400">
             <Icon name="present" size={14} />{t("explorer.sendModal.templates.saved")}
           </div>}
-          <WriteConfirmation key={approvalKey} connection={conn} target={entityName.trim()} onChange={setApproved} />
+          <WriteWarning connection={conn} />
           {status && (
             <div
               role={status.ok ? "status" : "alert"}
@@ -598,7 +595,7 @@ export function SendMessageModal() {
           </button>
           <button
             onClick={() => void handleSend()}
-            disabled={sending || !entityName.trim() || !approved || !conn || conn.readOnly}
+            disabled={sending || !entityName.trim() || !conn || conn.readOnly}
             className="bm-primary"
           >
             {sending && (

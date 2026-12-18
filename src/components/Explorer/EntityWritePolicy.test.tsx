@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import "../../i18n";
 import { useAppStore } from "../../store/appStore";
 import { CreateEntityModal } from "./CreateEntityModal";
-import { DeleteEntityDialog } from "./DeleteEntityDialog";
+import { DeleteEntityDialog, requestEntityDelete } from "./DeleteEntityDialog";
 import { SessionStateModal } from "./SessionStateModal";
 import { Sidebar } from "./Sidebar";
 
@@ -14,7 +14,6 @@ const profile = { id: "one", name: "Primary", environment: "prod", connectionStr
 const session = { connectionId: profile.id, queueName: "orders", sessionId: "order-42" };
 const sessionState = { encoding: "base64", stateBase64: "AP8=", byteLength: 2, hasState: true };
 const button = (name: string) => screen.getByRole<HTMLButtonElement>("button", { name });
-const confirmTarget = (value: string) => fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value } });
 
 beforeEach(() => {
   vi.mocked(invoke).mockReset();
@@ -40,27 +39,23 @@ it("hides create and all delete controls when an existing profile becomes read-o
   expect(entityList.refreshEntities).toHaveBeenCalledOnce();
 });
 
-it("requires fresh production approval when Create changes entity type", async () => {
+it("validates the entity name without requiring it twice", async () => {
   render(<CreateEntityModal onCreated={vi.fn()} />);
   fireEvent.change(screen.getByRole("textbox"), { target: { value: "invoices" } });
-  expect(button("Create").disabled).toBe(true);
-  confirmTarget("invoices");
-  expect(button("Create").disabled).toBe(false);
+  expect(screen.getAllByRole("textbox")).toHaveLength(1);
   fireEvent.click(button("Topic"));
-  expect(button("Create").disabled).toBe(true);
-  confirmTarget("invoices");
+  expect(button("Create").disabled).toBe(false);
   fireEvent.click(button("Create"));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("create_topic", {
     args: expect.objectContaining({ connectionId: profile.id, name: "invoices" }),
   }));
 });
 
-it("requires the full production subscription path before deleting", async () => {
+it("shows the production subscription path without asking for it", async () => {
   useAppStore.getState().setDeleteEntityTarget({ type: "subscription", topicName: "billing", name: "processor" });
   render(<DeleteEntityDialog />);
-  confirmTarget("processor");
-  expect(button("Delete").disabled).toBe(true);
-  confirmTarget("billing/processor");
+  expect(screen.getByText(/billing\/processor/)).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
   fireEvent.click(button("Delete"));
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("delete_subscription", {
     args: { connectionId: profile.id, topicName: "billing", subscriptionName: "processor" },
@@ -76,7 +71,6 @@ it("keeps a newly selected profile intact if an earlier delete finishes in the b
   let finish!: () => void;
   vi.mocked(invoke).mockReturnValueOnce(new Promise<void>((resolve) => { finish = resolve; }));
   const dialog = render(<DeleteEntityDialog />);
-  confirmTarget("orders");
   fireEvent.click(button("Delete"));
   fireEvent.click(button("Cancel"));
   dialog.unmount();
@@ -117,14 +111,31 @@ it("requires separate production confirmation for each session mutation", async 
   render(<SessionStateModal target={session} onClose={vi.fn()} />);
   await screen.findByDisplayValue("AP8=");
   fireEvent.click(button("Set State"));
-  expect(button("Replace State").disabled).toBe(true);
-  confirmTarget("orders");
+  expect(button("Replace State").disabled).toBe(false);
   fireEvent.click(button("Replace State"));
   await waitFor(() => expect(button("Clear State").disabled).toBe(false));
   fireEvent.click(button("Clear State"));
   const clear = screen.getAllByRole<HTMLButtonElement>("button", { name: "Clear State" })[0];
-  expect(clear.disabled).toBe(true);
-  confirmTarget("orders");
+  expect(clear.disabled).toBe(false);
   fireEvent.click(clear);
   await waitFor(() => expect(invoke).toHaveBeenCalledWith("clear_session_state", { args: expect.objectContaining(session) }));
+});
+
+it("clears session state directly when confirmations are off", async () => {
+  useAppStore.setState({ confirmOperations: false });
+  vi.mocked(invoke).mockResolvedValue(sessionState);
+  render(<SessionStateModal target={session} onClose={vi.fn()} />);
+  await screen.findByDisplayValue("AP8=");
+  fireEvent.click(button("Clear State"));
+  await waitFor(() => expect(invoke).toHaveBeenCalledWith("clear_session_state", { args: expect.objectContaining(session) }));
+});
+
+it("deletes directly when confirmations are off and still respects read-only profiles", async () => {
+  useAppStore.setState({ confirmOperations: false });
+  requestEntityDelete({ type: "queue", name: "orders" });
+  expect(useAppStore.getState().deleteEntityTarget).toBeNull();
+  await waitFor(() => expect(useAppStore.getState().eventLog[0].status).toBe("success"));
+  useAppStore.getState().setConnections([{ ...profile, readOnly: true }]);
+  requestEntityDelete({ type: "queue", name: "other" });
+  expect(invoke).toHaveBeenCalledOnce();
 });

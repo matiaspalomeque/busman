@@ -148,7 +148,7 @@ describe("selective DLQ recovery", () => {
     expect(filterMessages(peekMessages, gridFilters).map((m) => m.sequenceNumber)).toEqual(["1", "2", "3"]);
   });
 
-  it("defaults to a real trial of five and requires separate production confirmation for the parent topic", async () => {
+  it("defaults to a real trial of five and keeps production trial and continuation separate without typing", async () => {
     const store = useAppStore.getState();
     store.setConnections([{ ...connection, environment: "prod" }]);
     store.setExplorerSubscription("orders-topic", "billing");
@@ -159,13 +159,13 @@ describe("selective DLQ recovery", () => {
     expect(screen.getByText("orders-topic/billing · DLQ → Topic orders-topic")).toBeTruthy();
     expect(screen.getByText(/other matching subscriptions/)).toBeTruthy();
     expect(screen.getByText(/billing, shipping/)).toBeTruthy();
-    expect(button("Send trial batch (5)").disabled).toBe(true);
-    fireEvent.change(screen.getByRole("textbox"), { target: { value: "orders-topic/billing" } });
+    expect(button("Send trial batch (5)").disabled).toBe(false);
+    expect(screen.queryByRole("textbox")).toBeNull();
     fireEvent.click(button("Send trial batch (5)"));
     await screen.findByText("Review trial results");
     expect(calls()[0]).toMatchObject({ topicName: "orders-topic", subscriptionName: "billing", destTopic: "orders-topic", maxMessages: 5 });
-    expect(button("Send remaining messages (1)").disabled).toBe(true);
-    expect((screen.getByRole("textbox") as HTMLInputElement).value).toBe("");
+    expect(button("Send remaining messages (1)").disabled).toBe(false);
+    expect(calls()).toHaveLength(1);
   });
 
   it("does not offer recovery on read-only connections or for active and transfer-only results", () => {

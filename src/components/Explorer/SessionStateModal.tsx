@@ -8,7 +8,7 @@ import {
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { selectActiveConnection, useAppStore } from "../../store/appStore";
 import { Icon } from "../Common/Icon";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 
 export interface SessionStateTarget {
   connectionId: string;
@@ -36,7 +36,6 @@ export function SessionStateModal({ target, onClose }: SessionStateModalProps) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation>(null);
-  const [approved, setApproved] = useState(false);
 
   const dialog = useRef<HTMLDivElement>(null);
   useDialogFocus(dialog, onClose);
@@ -91,12 +90,12 @@ export function SessionStateModal({ target, onClose }: SessionStateModalProps) {
       return;
     }
     setError(null);
-    setApproved(false);
-    setConfirmation(action);
+    if (useAppStore.getState().confirmOperations) setConfirmation(action);
+    else void confirmMutation(action);
   };
 
-  const confirmMutation = async () => {
-    if (!confirmation || !writable || !approved || saving) return;
+  const confirmMutation = async (confirmation: Confirmation) => {
+    if (!confirmation || !writable || saving) return;
     setSaving(true);
     setError(null);
     try {
@@ -182,12 +181,12 @@ export function SessionStateModal({ target, onClose }: SessionStateModalProps) {
               <p className="mt-1 text-amber-700 dark:text-amber-400">
                 {t(`explorer.sessionState.${confirmation === "set" ? "confirmSetBody" : "confirmClearBody"}`)}
               </p>
-              <WriteConfirmation connection={conn} target={parentEntity} onChange={setApproved} />
+              <WriteWarning connection={conn} />
               <div className="mt-3 flex justify-end gap-2">
                 <button type="button" onClick={() => setConfirmation(null)} disabled={saving} className="rounded border border-zinc-300 px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-600 dark:text-zinc-300">
                   {t("explorer.sessionState.cancel")}
                 </button>
-                <button type="button" onClick={() => void confirmMutation()} disabled={saving || !approved} className="rounded bg-amber-600 px-2.5 py-1 text-[11px] text-white disabled:opacity-40">
+                <button type="button" onClick={() => void confirmMutation(confirmation)} disabled={saving} className="rounded bg-amber-600 px-2.5 py-1 text-[11px] text-white disabled:opacity-40">
                   {t(`explorer.sessionState.${confirmation === "set" ? "confirmSet" : "confirmClear"}`)}
                 </button>
               </div>

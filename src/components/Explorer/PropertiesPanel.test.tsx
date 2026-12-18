@@ -88,9 +88,21 @@ describe("direct resend", () => {
     expect(await screen.findByText(/up to 77 messages/)).toBeTruthy();
     expect(screen.getByText(/Topic · events/)).toBeTruthy();
     expect(screen.getByText(/other matching subscriptions/)).toBeTruthy();
-    expect(screen.getByRole("textbox", { name: /PRODUCTION/ })).toBeTruthy();
-    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" }).disabled).toBe(true);
+    expect(screen.queryByRole("textbox", { name: /PRODUCTION/ })).toBeNull();
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Confirm" }).disabled).toBe(false);
     expect(runOperation).not.toHaveBeenCalled();
+  });
+
+  it("resends directly once the scan limit is available when confirmations are off", async () => {
+    useAppStore.setState({ confirmOperations: false });
+    runOperation.mockResolvedValue({ exitCode: 0 });
+    setup(true, "prod");
+    const resend = screen.getByRole<HTMLButtonElement>("button", { name: "Resend this message" });
+    await waitFor(() => expect(resend.disabled).toBe(false));
+    fireEvent.click(resend);
+    expect(screen.queryByRole("button", { name: "Confirm" })).toBeNull();
+    await waitFor(() => expect(useAppStore.getState().selectedMessage).toBeNull());
+    expect(runOperation).toHaveBeenCalledOnce();
   });
 
   it("previews the impact before replay and removes the original only after success", async () => {

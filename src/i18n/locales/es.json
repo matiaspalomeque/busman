@@ -3,7 +3,6 @@
     "topicReplay": "Republicar en el topic",
     "encoding": "Codificación",
     "production": "PRODUCCIÓN",
-    "typeTarget": "Escribí «{{target}}» para confirmar el cambio.",
     "copy": "Enviar copia",
     "consume": "Reenviar y retirar el original",
     "remove": "El original se retira solo después de confirmar el envío.",
@@ -727,10 +726,13 @@
     },
     "settingsModal": {
       "title": "Configuración",
+      "confirmOperations": "Confirmar operaciones",
+      "confirmOperationsHint": "Si desactivás esta opción, las acciones se ejecutan de inmediato, incluso en producción. Esto incluye reprocesar mensajes, vaciar colas y eliminar entidades.",
       "tabs": {
         "connections": "Conexiones",
         "appearance": "Apariencia",
         "autoRefresh": "Auto-actualización",
+        "operations": "Operaciones",
         "notifications": "Notificaciones"
       },
       "done": "Listo",

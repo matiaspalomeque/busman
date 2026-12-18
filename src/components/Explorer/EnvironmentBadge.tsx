@@ -1,7 +1,7 @@
 import { useTranslation } from "react-i18next";
 import type { Connection } from "../../types";
 import { safeColor } from "../../utils/color";
-import { isProduction } from "./WriteConfirmation";
+import { isProduction } from "./WriteWarning";
 
 export function environmentLabel(connection: Connection) {
   return isProduction(connection) ? "PROD" : connection.environment?.trim().toUpperCase();

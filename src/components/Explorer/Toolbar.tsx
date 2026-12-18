@@ -87,7 +87,7 @@ export function Toolbar() {
   const [loadingMore, setLoadingMore] = useState(false);
   const [tool, setTool] = useState<"investigate" | "compare" | null>(null);
   const canCompare = useAppStore(state => state.connections.length > 1);
-  const [confirm, setConfirm] = useState<"receive" | "replay" | "republish" | null>(null);
+  const [actionToConfirm, setConfirm] = useState<"receive" | "replay" | "republish" | null>(null);
 
   const hasSelection = explorerSelection.kind !== "none";
   const entityName =
@@ -248,8 +248,9 @@ export function Toolbar() {
     }
   };
 
-  const buildConfirmation = () => {
-    if (!conn || !confirm) return null;
+  const confirmOperations = useAppStore(state => state.confirmOperations);
+  const buildConfirmation = (confirm: typeof actionToConfirm) => {
+    if (!conn || conn.readOnly || !confirm) return null;
     const options = () => ({ runId: crypto.randomUUID() });
     if (confirm === "republish") {
       const params = buildRepublishSubscriptionDlqParams(explorerSelection, conn.id);
@@ -278,7 +279,12 @@ export function Toolbar() {
       run: () => executeOperation(runOperation, "empty_messages", params, options()),
     };
   };
-  const confirmation = buildConfirmation();
+  const confirmation = buildConfirmation(actionToConfirm);
+  const requestOperation = (action: NonNullable<typeof actionToConfirm>) => {
+    if (busy) return;
+    if (confirmOperations) return setConfirm(action);
+    void buildConfirmation(action)?.run().catch(error => setLastBrowseError(String(error)));
+  };
 
   const messageBudgetReached = useAppStore((state) => state.messageBudgetReached);
   const loadMoreDisabled = messageBudgetReached || !hasSelection || busy || continuation.length === 0;
@@ -369,9 +375,9 @@ export function Toolbar() {
             <MoreActionsDropdown
               readOnly={conn?.readOnly}
               onMove={() => setIsMoveModalOpen(true)}
-              onReceive={() => setConfirm("receive")}
-              onReplay={() => setConfirm("replay")}
-              onRepublish={() => setConfirm("republish")}
+              onReceive={() => requestOperation("receive")}
+              onReplay={() => requestOperation("replay")}
+              onRepublish={() => requestOperation("republish")}
               onManageRules={() => setIsSubscriptionRulesModalOpen(true)}
               disabled={busy}
               canReplay={canReplay}
@@ -384,14 +390,13 @@ export function Toolbar() {
 
       {tool === "investigate" && <InvestigationModal onClose={() => setTool(null)} />}
       {tool === "compare" && <CompareModal onClose={() => setTool(null)} />}
-      {confirmation && confirm && (
+      {confirmation && actionToConfirm && (
         <ConfirmModal
-          title={t(`explorer.toolbar.${confirm}`)}
+          title={t(`explorer.toolbar.${actionToConfirm}`)}
           message={confirmation.message}
           connection={conn}
           target={confirmation.entity}
-          requireTypedTarget={confirm !== "replay" && confirm !== "republish"}
-          danger={confirm === "receive"}
+          danger={actionToConfirm === "receive"}
           disabled={busy}
           onConfirm={() => {
             setConfirm(null);

@@ -1,3 +1,4 @@
+import { requestEntityDelete } from "./DeleteEntityDialog";
 import { useShallow } from "zustand/react/shallow";
 import { useMemo } from "react";
 import { useTranslation } from "react-i18next";
@@ -41,7 +42,6 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
     pinnedEntities,
     togglePin,
     setIsCreateEntityModalOpen,
-    setDeleteEntityTarget,
     dlqThresholds,
     setDlqThreshold,
     changedEntities,
@@ -62,7 +62,6 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
     pinnedEntities: state.pinnedEntities,
     togglePin: state.togglePin,
     setIsCreateEntityModalOpen: state.setIsCreateEntityModalOpen,
-    setDeleteEntityTarget: state.setDeleteEntityTarget,
     dlqThresholds: state.dlqThresholds,
     setDlqThreshold: state.setDlqThreshold,
     changedEntities: state.changedEntities,
@@ -312,7 +311,7 @@ export function Sidebar({ entityList }: { entityList: ReturnType<typeof useEntit
                   pinKey={pinKey}
                   isPinned={pinnedSet.has(pinKey)}
                   onTogglePin={() => togglePin(pinKey)}
-                  onDelete={canWrite ? () => setDeleteEntityTarget({ type: "queue", name: queue }) : undefined}
+                  onDelete={canWrite ? () => requestEntityDelete({ type: "queue", name: queue }) : undefined}
                   threshold={dlqThresholds[thresholdKey] ?? null}
                   onSetThreshold={(v) => setDlqThreshold(thresholdKey, v)}
                   onRefreshCount={() => refreshEntityCount({ type: "queue", name: queue })}

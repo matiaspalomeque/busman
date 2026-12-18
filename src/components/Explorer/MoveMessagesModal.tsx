@@ -9,7 +9,7 @@ import { getDisplayEntity } from "./toolbarActions";
 import { extractNamespace } from "../../utils/connection";
 import { executeOperation, executeSingleMessage } from "../../utils/executeOperation";
 import { SingleActionDetails, useScanBudget } from "./SingleActionDetails";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 import type { QueueMode } from "../../types";
 import { isDeadLetterMessage, messageOperationKey } from "../../utils/messageOperation";
 import { isCanonicalSequenceNumber } from "../../utils/sequenceNumber";
@@ -93,10 +93,9 @@ export function MoveMessagesModal() {
     sourceQueue.trim().toLowerCase() === destQueue.trim().toLowerCase() &&
     (mode === "normal" || mode === "both");
 
-  const [approved, setApproved] = useState(false);
   const limit = useScanBudget(isSingleMessage ? conn?.id : undefined);
   const canSubmit =
-    !!conn && !conn.readOnly && approved &&
+    !!conn && !conn.readOnly &&
     (!isSingleMessage || (!!limit && isCanonicalSequenceNumber(singleMessageMoveTarget.sequenceNumber))) &&
     generation === context.generation &&
     (isSingleMessage || sourceQueue.trim() !== "") &&
@@ -249,7 +248,7 @@ export function MoveMessagesModal() {
 
           {singleMessageMoveTarget && <SingleActionDetails selection={explorerSelection} limit={limit} action="move"
             destination={destQueue.trim()} message={singleMessageMoveTarget} />}
-          <WriteConfirmation connection={conn} target={sourceQueue.trim()} onChange={setApproved} />
+          <WriteWarning connection={conn} />
           {!isSingleMessage && <p className="text-xs font-medium break-words text-zinc-700 dark:text-zinc-200" aria-live="polite">
             {t("explorer.moveModal.scopeSummary", { mode: t(`modeSelector.${mode}`), source: sourceQueue, destination: destQueue || "…" })}
           </p>}

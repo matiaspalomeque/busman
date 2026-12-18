@@ -65,7 +65,9 @@ export function PropertiesPanel() {
   const selection = useAppStore(state => state.explorerSelection);
   const [confirm, setConfirm] = useState(false);
   const [trace, setTrace] = useState(false);
-  const limit = useScanBudget(confirm ? conn?.id : undefined);
+  const confirmOperations = useAppStore(state => state.confirmOperations);
+  const direct = !confirmOperations && !!selectedMessage;
+  const limit = useScanBudget(confirm || direct ? conn?.id : undefined);
   const [resendError, setResendError] = useState<string | null>(null);
   const replayEntry = useAppStore((state) => state.selectedMessage
     ? findMessageReplay(state.eventLog, state.activeConnectionId, state.explorerSelection, state.selectedMessage) : undefined);
@@ -212,14 +214,15 @@ export function PropertiesPanel() {
           {/* Resend action */}
           <div className="px-3 pb-3">
             {resendError && <p role="alert" className="mb-2 text-xs text-red-600 dark:text-red-400 break-words">{resendError}</p>}
+            {direct && limit === null && <p role="alert" className="text-xs text-red-600">{t("safety.budgetError")}</p>}
             {!deadLetter && <button type="button" disabled={disabled}
               onClick={() => openResend(selectedMessage, useAppStore.getState())}
               title={t("safety.activeCopy")}
               className="bm-primary mb-2 w-full whitespace-normal">{t("safety.copy")}</button>}
             <button
               type="button"
-              onClick={() => setConfirm(true)}
-              disabled={disabled || !isCanonicalSequenceNumber(selectedMessage.sequenceNumber)}
+              onClick={() => confirmOperations ? setConfirm(true) : void handleResend()}
+              disabled={disabled || (direct && !limit) || !isCanonicalSequenceNumber(selectedMessage.sequenceNumber)}
               aria-busy={pending}
               className="bm-button w-full whitespace-normal"
             >
@@ -229,7 +232,6 @@ export function PropertiesPanel() {
       </div>
       {trace && selectedMessage.correlationId && <InvestigationModal initialCorrelationId={selectedMessage.correlationId} onClose={() => setTrace(false)} />}
       {confirm && <ConfirmModal title={t("safety.consume")} connection={conn} target={getDisplayEntity(selection) ?? ""}
-        requireTypedTarget={!deadLetter}
         disabled={disabled || !limit}
         message={<SingleActionDetails limit={limit} selection={selection} message={selectedMessage} action="replay" />}
         onConfirm={() => void handleResend()} onCancel={() => setConfirm(false)} />}

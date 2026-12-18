@@ -72,7 +72,7 @@ describe("SubscriptionRulesModal", () => {
     expect(mockInvoke).not.toHaveBeenCalled();
   });
 
-  it("requires a fresh production approval when selecting a different rule", async () => {
+  it("allows switching production rules without retyping the subscription", async () => {
     useAppStore.getState().setConnections([{ ...CONN, environment: "prod" }]);
     useAppStore.getState().setExplorerSubscription("billing", "processor");
     mockSafeInvoke.mockResolvedValue({
@@ -82,14 +82,12 @@ describe("SubscriptionRulesModal", () => {
     await screen.findByDisplayValue("filter-a");
     const save = screen.getByRole<HTMLButtonElement>("button", { name: "Save Rule" });
     const remove = screen.getByRole<HTMLButtonElement>("button", { name: "Delete Rule" });
-    expect(save.disabled).toBe(true);
-    expect(remove.disabled).toBe(true);
-    fireEvent.change(screen.getByRole("textbox", { name: /PRODUCTION/ }), { target: { value: "billing/processor" } });
+    expect(screen.queryByRole("textbox", { name: /PRODUCTION/ })).toBeNull();
     expect(save.disabled).toBe(false);
     expect(remove.disabled).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: /filter-b/ }));
-    expect(save.disabled).toBe(true);
-    expect(remove.disabled).toBe(true);
+    expect(save.disabled).toBe(false);
+    expect(remove.disabled).toBe(false);
   });
 
   it("creates a new SQL rule", async () => {

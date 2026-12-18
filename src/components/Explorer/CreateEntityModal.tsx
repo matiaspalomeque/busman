@@ -5,7 +5,7 @@ import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { useDialogFocus } from "../../hooks/useDialogFocus";
 import { Icon } from "../Common/Icon";
 import { extractNamespace } from "../../utils/connection";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 
 type EntityType = "queue" | "topic" | "subscription";
 
@@ -31,7 +31,6 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
   const [deadLetteringOnExpiration, setDeadLetteringOnExpiration] = useState(false);
 
   const [creating, setCreating] = useState(false);
-  const [approved, setApproved] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const namespace = conn ? extractNamespace(conn.connectionString) : "";
@@ -52,7 +51,7 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
   const typeLabel = (type: EntityType) => t(`explorer.entityManagement.${type}`);
 
   const handleCreate = async () => {
-    if (!conn || conn.readOnly || !approved || creating) return;
+    if (!conn || conn.readOnly || creating) return;
     const validationError = validate();
     if (validationError) {
       setError(validationError);
@@ -289,7 +288,7 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
             </div>
           )}
 
-          <WriteConfirmation key={entityType} connection={conn} target={validate() ? "" : target} onChange={setApproved} />
+          <WriteWarning connection={conn} />
 
           {/* Reserved feedback slot keeps the footer fixed when validation finishes. */}
           <div className="h-12 overflow-y-auto" aria-live="assertive">
@@ -311,7 +310,7 @@ export function CreateEntityModal({ onCreated }: { onCreated: () => Promise<void
           </button>
           <button
             onClick={handleCreate}
-            disabled={creating || !approved || !conn || conn.readOnly}
+            disabled={creating || !!validate() || !conn || conn.readOnly}
             className="px-4 py-1.5 text-xs rounded bg-azure-primary text-white hover:bg-azure-primary/90 disabled:opacity-50"
           >
             {creating ? t("explorer.entityManagement.creating") : t("explorer.entityManagement.create")}

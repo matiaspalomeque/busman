@@ -1,3 +1,4 @@
+import { requestEntityDelete } from "./DeleteEntityDialog";
 import { useShallow } from "zustand/react/shallow";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -347,12 +348,11 @@ interface TopicNodeProps {
 
 export function TopicNode({ topic, canDelete, subscriptions, subCounts, dlqThresholds, onSetThreshold, onRefreshSubscriptionCount, changedSet, subSparklines }: TopicNodeProps) {
   const { t } = useTranslation();
-  const { explorerSelection, setExplorerSubscription, pinnedEntities, togglePin, setDeleteEntityTarget } = useAppStore(useShallow((state) => ({
+  const { explorerSelection, setExplorerSubscription, pinnedEntities, togglePin } = useAppStore(useShallow((state) => ({
     explorerSelection: state.explorerSelection,
     setExplorerSubscription: state.setExplorerSubscription,
     pinnedEntities: state.pinnedEntities,
     togglePin: state.togglePin,
-    setDeleteEntityTarget: state.setDeleteEntityTarget,
   })));
   const pinnedSet = useMemo(() => new Set(pinnedEntities), [pinnedEntities]);
   const [expanded, setExpanded] = useState(true);
@@ -386,7 +386,7 @@ export function TopicNode({ topic, canDelete, subscriptions, subCounts, dlqThres
         {canDelete && (
           <button
             type="button"
-            onClick={(e) => { e.stopPropagation(); setDeleteEntityTarget({ type: "topic", name: topic }); }}
+            onClick={(e) => { e.stopPropagation(); requestEntityDelete({ type: "topic", name: topic }); }}
             title={t("explorer.sidebar.deleteTitle")}
             aria-label={t("explorer.sidebar.deleteTitle")}
             className="shrink-0 p-0.5 mr-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-red-500 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-red-500 transition-opacity"
@@ -415,7 +415,7 @@ export function TopicNode({ topic, canDelete, subscriptions, subCounts, dlqThres
               pinKey={pinKey}
               isPinned={pinnedSet.has(pinKey)}
               onTogglePin={() => togglePin(pinKey)}
-              onDelete={canDelete ? () => setDeleteEntityTarget({ type: "subscription", name: sub, topicName: topic }) : undefined}
+              onDelete={canDelete ? () => requestEntityDelete({ type: "subscription", name: sub, topicName: topic }) : undefined}
               threshold={dlqThresholds[thresholdKey] ?? null}
               onSetThreshold={(v) => onSetThreshold(thresholdKey, v)}
               onRefreshCount={onRefreshSubscriptionCount ? () => onRefreshSubscriptionCount(topic, sub) : undefined}

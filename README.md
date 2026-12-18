@@ -78,7 +78,7 @@ Then open the app normally.
 
 Save multiple named connections and switch between them at any time. Connections are stored locally on your machine and sorted alphabetically for quick access. You can set one as the active connection, which is used for all operations.
 
-Use **Test Connection** to check that the profile can list entities. Enable **Read-only** to keep browse and inspection available while blocking mutations in Busman. The **Production** tag displays a persistent warning. You can confirm **Replay** and **Republish** for one message or the entire DLQ without typing the queue or subscription name. Other changes still require typing the target.
+Use **Test Connection** to check that the profile can list entities. Enable **Read-only** to keep browse and inspection available while blocking mutations in Busman. The **Production** tag displays a persistent warning. Operations such as Replay and Drain use a simple confirmation without asking you to retype the entity name. Turn off **Settings → Operations → Confirm operations** to skip confirmation prompts across all connections. This also makes destructive actions such as deleting a queue immediate, even in production.
 
 The connections panel groups profiles by environment. The search bar filters profiles by name across groups.
 
@@ -98,7 +98,7 @@ Click the star beside a queue or subscription to keep it at the top of the list.
 
 ### Create & Delete Entities
 
-You can create new **queues**, **topics**, and **subscriptions** directly from Busman without switching to the Azure Portal. You can also delete existing entities — a confirmation dialog prevents accidental removal.
+You can create new **queues**, **topics**, and **subscriptions** directly from Busman without switching to the Azure Portal. You can also delete existing entities — a confirmation dialog appears by default.
 
 ### Subscription Rules
 
@@ -156,7 +156,7 @@ Open **More → Replay** to move all DLQ messages from a queue back into the sam
 
 ### Receive (Drain)
 
-Open **More → Drain / delete messages** to discard messages from the selected source. Useful for clearing test data. **This cannot be undone.** A confirmation prompt appears before the operation runs.
+Open **More → Drain / delete messages** to discard messages from the selected source. Useful for clearing test data. **This cannot be undone.** By default, Busman asks for confirmation before draining messages.
 
 ### Resend a Message
 

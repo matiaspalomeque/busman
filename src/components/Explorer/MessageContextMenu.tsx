@@ -4,8 +4,7 @@ import { useAppStore, selectActiveConnection } from "../../store/appStore";
 import { useScript } from "../../hooks/useScript";
 import { executeSingleMessage } from "../../utils/executeOperation";
 import { SingleActionDetails, useScanBudget } from "./SingleActionDetails";
-import { getDisplayEntity } from "./toolbarActions";
-import { WriteConfirmation } from "./WriteConfirmation";
+import { WriteWarning } from "./WriteWarning";
 import { isCanonicalSequenceNumber } from "../../utils/sequenceNumber";
 import {
   copyMessageId,
@@ -46,10 +45,11 @@ export function MessageContextMenu() {
     setMessageContextMenu(null);
   };
 
-  const [approved, setApproved] = useState(false);
-  const limit = useScanBudget(confirmAction ? conn?.id : undefined);
   const msg = messageContextMenu?.msg;
   const isDlq = msg ? isDeadLetterMessage(msg) : false;
+
+  const direct = !useAppStore(state => state.confirmOperations);
+  const limit = useScanBudget(confirmAction || (direct && isDlq) ? conn?.id : undefined);
 
   // Dismiss on click outside
   useEffect(() => {
@@ -108,12 +108,15 @@ export function MessageContextMenu() {
     return <SessionStateModal target={target} onClose={close} />;
   }
 
-  const handleConfirm = () => {
-    if (!approved || !limit || conn?.readOnly || isRunning || isPending || !confirmAction || !isCanonicalSequenceNumber(msg.sequenceNumber)) return;
+  const blocked = !conn || conn.readOnly || isRunning || isPending || !isCanonicalSequenceNumber(msg.sequenceNumber);
+  const runAction = (confirmAction: ConfirmAction) => {
+    if (blocked || !limit) return;
     close();
     void executeSingleMessage(runOperation, msg, explorerSelection, confirmAction, limit)
       .catch(error => store().setLastBrowseError(String(error)));
   };
+
+  const requestAction = direct ? runAction : setConfirmAction;
 
   if (confirmAction) {
     const isDelete = confirmAction === "delete";
@@ -138,8 +141,7 @@ export function MessageContextMenu() {
               : explorerSelection.kind === "subscription" ? null : t("explorer.messageContext.replayConfirmBody")}
           </p>
           <SingleActionDetails selection={explorerSelection} message={msg} limit={limit} action={confirmAction} />
-          <WriteConfirmation connection={conn} target={getDisplayEntity(explorerSelection) ?? ""}
-            requireTypedTarget={confirmAction !== "replay"} onChange={setApproved} />
+          <WriteWarning connection={conn} />
         </div>
         <div className="flex items-center justify-end gap-2 px-3 pb-3">
           <button
@@ -149,8 +151,8 @@ export function MessageContextMenu() {
             {t("explorer.messageContext.cancel")}
           </button>
           <button
-            onClick={handleConfirm}
-            disabled={!approved || !limit || isRunning || isPending}
+            onClick={() => runAction(confirmAction)}
+            disabled={!limit || blocked}
             className={[
               "px-2.5 py-1 rounded text-white text-[11px] disabled:opacity-40 disabled:cursor-not-allowed",
               isDelete ? "bg-red-600 hover:bg-red-700" : "bg-amber-500 hover:bg-amber-600",
@@ -191,16 +193,17 @@ export function MessageContextMenu() {
       )}
       {isDlq && (
         <>
+          {direct && limit === null && <p role="alert" className="px-3 text-red-600">{t("safety.budgetError")}</p>}
           <MenuItem label={t("explorer.messageContext.move")} onClick={() => { close(); openMoveSingle(msg, store()); }} disabled={isPending || conn?.readOnly} />
-          <MenuItem label={t(explorerSelection.kind === "subscription" ? "safety.topicReplay" : "explorer.messageContext.replay")} onClick={() => setConfirmAction("replay")} disabled={isPending || conn?.readOnly} />
+          <MenuItem label={t(explorerSelection.kind === "subscription" ? "safety.topicReplay" : "explorer.messageContext.replay")} onClick={() => requestAction("replay")} disabled={blocked || (direct && !limit)} />
 
           <Divider />
 
           <MenuItem
             label={t("explorer.messageContext.delete")}
-            onClick={() => setConfirmAction("delete")}
+            onClick={() => requestAction("delete")}
             danger
-            disabled={isPending || conn?.readOnly}
+            disabled={blocked || (direct && !limit)}
           />
         </>
       )}

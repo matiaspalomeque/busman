@@ -24,6 +24,7 @@ const TABS: { id: SettingsTab; labelKey: string; icon: IconName }[] = [
   { id: "connections", labelKey: "explorer.settingsModal.tabs.connections", icon: "server" },
   { id: "appearance", labelKey: "explorer.settingsModal.tabs.appearance", icon: "sun" },
   { id: "autoRefresh", labelKey: "explorer.settingsModal.tabs.autoRefresh", icon: "refresh" },
+  { id: "operations", labelKey: "explorer.settingsModal.tabs.operations", icon: "alertTriangle" },
   { id: "notifications", labelKey: "explorer.settingsModal.tabs.notifications", icon: "bell" },
 ];
 
@@ -119,6 +120,21 @@ function AutoRefreshPanel() {
           />
         </div>
       </div>
+    </div>
+  );
+}
+
+function OperationsPanel() {
+  const { t } = useTranslation();
+  const { confirmOperations, setConfirmOperations } = useAppStore();
+  const label = t("explorer.settingsModal.confirmOperations");
+  return (
+    <div className="px-5 py-4">
+      <div className={ROW}>
+        <span className={LABEL}>{label}</span>
+        <ToggleSwitch enabled={confirmOperations} onToggle={() => setConfirmOperations(!confirmOperations)} ariaLabel={label} />
+      </div>
+      <p className="text-xs text-zinc-600 dark:text-zinc-400">{t("explorer.settingsModal.confirmOperationsHint")}</p>
     </div>
   );
 }
@@ -251,6 +267,7 @@ export function SettingsModal() {
             {settingsTab === "connections" && <ConnectionsPanel />}
             {settingsTab === "appearance" && <AppearancePanel />}
             {settingsTab === "autoRefresh" && <AutoRefreshPanel />}
+            {settingsTab === "operations" && <OperationsPanel />}
             {settingsTab === "notifications" && <NotificationsPanel />}
           </div>
         </div>

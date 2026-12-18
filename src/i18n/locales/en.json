@@ -3,7 +3,6 @@
     "topicReplay": "Republish to topic",
     "encoding": "Encoding",
     "production": "PRODUCTION",
-    "typeTarget": "Type “{{target}}” to confirm this change.",
     "copy": "Send a copy",
     "consume": "Resend and remove original",
     "remove": "The original is removed only after the send is acknowledged.",
@@ -727,10 +726,13 @@
     },
     "settingsModal": {
       "title": "Settings",
+      "confirmOperations": "Confirm operations",
+      "confirmOperationsHint": "Turn off to run actions immediately, including replay, draining messages and deleting entities, even in production.",
       "tabs": {
         "connections": "Connections",
         "appearance": "Appearance",
         "autoRefresh": "Auto-refresh",
+        "operations": "Operations",
         "notifications": "Notifications"
       },
       "done": "Done",
