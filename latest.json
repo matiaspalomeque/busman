@@ -1,0 +1,39 @@
+{
+  "version": "0.1.42",
+  "notes": "- Merge pull request #2 from matiaspalomeque/feature/update-bun-and-go (89dedc7)\n- ci: update Go to 1.27.5 (ea6e9ba)\n- ci: update Bun to 1.5.0 (5e3ce48)\n\nSee the assets below to download and install this version.",
+  "pub_date": "2026-12-19T00:53:06.481Z",
+  "platforms": {
+    "darwin-aarch64": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSDQyQnRRV0ozZVBmQXVGTjBRRUlvQk5lUklPTjlBTWtFZWNFci83RWMrL0NRc0xGa3RERzdwM2p5ZG1vNWNhZW5Gc1VaK1RvSkU1ZGtxcmhmTzh1eGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxMzQzCWZpbGU6QnVzbWFuLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuNDIKcHZCeHltOGZyaFdIaWlnRVhVZXU4Q3NMMnROeEsxcHZVVnVVVXhYMytCVlBKb2lFYmVPTU8wNEJ1VlV4QmxKc0VlN0RPcGFHWTluM1RoOVZSempiQXc9PQo="
+    },
+    "darwin-aarch64-app": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_aarch64.app.tar.gz",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSDQyQnRRV0ozZVBmQXVGTjBRRUlvQk5lUklPTjlBTWtFZWNFci83RWMrL0NRc0xGa3RERzdwM2p5ZG1vNWNhZW5Gc1VaK1RvSkU1ZGtxcmhmTzh1eGdvPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxMzQzCWZpbGU6QnVzbWFuLmFwcC50YXIuZ3oJdmVyc2lvbjowLjEuNDIKcHZCeHltOGZyaFdIaWlnRVhVZXU4Q3NMMnROeEsxcHZVVnVVVXhYMytCVlBKb2lFYmVPTU8wNEJ1VlV4QmxKc0VlN0RPcGFHWTluM1RoOVZSempiQXc9PQo="
+    },
+    "linux-x86_64": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_0.1.42_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSHhGQ295QmRNMHdTcTlYek5WeXZ2OC8zMEFFZmFDT25SckV3UDRNeWh1UXZyUzFyMGQ5RldpUEkxbUdpeHJscVVWWHVrY2djY0hObndYaHdvemI4bGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxMzYzCWZpbGU6QnVzbWFuXzAuMS40Ml9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMS40MgoyYXYrYmdJMzBkZkd1eXhubUs3N0QvSEFScXdCUWVhcEdlRFlaSVdLcWZ1RUx1M3NiL092SmZaOWFnM3dmL0p5a1JrUjdOWENhTmM4UEdBTlpPVjZCQT09Cg=="
+    },
+    "linux-x86_64-appimage": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_0.1.42_amd64.AppImage",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSHhGQ295QmRNMHdTcTlYek5WeXZ2OC8zMEFFZmFDT25SckV3UDRNeWh1UXZyUzFyMGQ5RldpUEkxbUdpeHJscVVWWHVrY2djY0hObndYaHdvemI4bGc4PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxMzYzCWZpbGU6QnVzbWFuXzAuMS40Ml9hbWQ2NC5BcHBJbWFnZQl2ZXJzaW9uOjAuMS40MgoyYXYrYmdJMzBkZkd1eXhubUs3N0QvSEFScXdCUWVhcEdlRFlaSVdLcWZ1RUx1M3NiL092SmZaOWFnM3dmL0p5a1JrUjdOWENhTmM4UEdBTlpPVjZCQT09Cg=="
+    },
+    "windows-x86_64": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_0.1.42_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSDd1QkJYeUFaOUFCZmlTVGtSZTluRXQ3cXFGVlZtaG9jOEV4R1l1NG5TMEFIT2ZMdHByWmY5UHcrZFFkQ0oxbjJnek56L2lDTG0xemhxTGQ4T0VjSEF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxNDkxCWZpbGU6QnVzbWFuXzAuMS40Ml94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjQyCkNFaEVyZC80dTlzUHBCYUdBZWw3QWFSZkxmbC9CeWRobDJ4UHV4US9oWndIYXRuejQrQU5FanNESWU2YVVjZldGSHAzSEdQeXdSYjVqYmdwS1lwU0RBPT0K"
+    },
+    "windows-x86_64-nsis": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_0.1.42_x64-setup.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSDd1QkJYeUFaOUFCZmlTVGtSZTluRXQ3cXFGVlZtaG9jOEV4R1l1NG5TMEFIT2ZMdHByWmY5UHcrZFFkQ0oxbjJnek56L2lDTG0xemhxTGQ4T0VjSEF3PQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxNDkxCWZpbGU6QnVzbWFuXzAuMS40Ml94NjQtc2V0dXAuZXhlCXZlcnNpb246MC4xLjQyCkNFaEVyZC80dTlzUHBCYUdBZWw3QWFSZkxmbC9CeWRobDJ4UHV4US9oWndIYXRuejQrQU5FanNESWU2YVVjZldGSHAzSEdQeXdSYjVqYmdwS1lwU0RBPT0K"
+    },
+    "windows-x86_64-msi": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/Busman_0.1.42_x64_en-US.msi",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSDhMSk41QndmYW42TFpWOXQ2b2dhUVZGK0VINkZ5eDRyS0V0OWVYakxIWTduYUVGTGdWb3l3MjdNK0hKUUhZOFdDSjZZZVlhblpobE5PblBsQlhMbmdZPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxNDkxCWZpbGU6QnVzbWFuXzAuMS40Ml94NjRfZW4tVVMubXNpCXZlcnNpb246MC4xLjQyCnIxM1pkWDMzVUpFKzFpa1NJVWxCK1pub2dUaWZqcVNZV1FpbmhEWXFXUUhNczVuMkV4cXpFdmZlMk1aMW9CVk84ZUdaT2tnUjVJS0VwZlhWdTJJRUNnPT0K"
+    },
+    "windows-x86_64-portable": {
+      "url": "https://github.com/matiaspalomeque/busman/releases/download/v0.1.42/busman-portable-win64.exe",
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVTbVVPMUlUWVZQSDJVOE4xdi9FTFhiYm5YK0ZFajJhNHl0TjZpY01nK0hLQkt2VHpwK3MwU1FpNDZWbUhEKy96Z2ZNT1FkRyt4UHhkTG1lT0tSVDhYdWFIeWRNVGRYOHdJPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk3NjQxNTg2CWZpbGU6YnVzbWFuLXBvcnRhYmxlLXdpbjY0LmV4ZQpoWCtuOWJTa2JJVnJBV0dtQkFhVk1RZzFYTmRYd3ZhVmxGMlVIVnBPRC9VZ3NpY3NzN2IyZlhlbFRwQkk2d0haNjRER2VqbDdhTzFZQTg4TEJWMytDdz09Cg=="
+    }
+  }
+}
